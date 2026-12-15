@@ -11,6 +11,7 @@ import logging
 import os
 from pathlib import Path
 import re
+import socket
 import ssl
 from typing import Callable
 
@@ -100,7 +101,7 @@ def validate_smtp_config(raise_on_error: bool = True) -> dict:
     if missing:
         msg = (
             f"Missing required SMTP environment variable(s): {', '.join(missing)}. "
-            "Configure them in backend/.env."
+            "Configure them in backend/.env or Railway Backend Variables."
         )
         if raise_on_error:
             raise RuntimeError(msg)
@@ -251,25 +252,73 @@ def _format_smtp_error(exc: Exception, host: str, port: int) -> str:
     if isinstance(exc, aiosmtplib.SMTPAuthenticationError):
         return (
             f"SMTP authentication failed for {host}:{port} (code {exc.code}). "
-            "Verify SMTP_USERNAME and your Gmail App Password in SMTP_PASSWORD in backend/.env."
+            "Verify SMTP_USERNAME and your Gmail App Password in SMTP_PASSWORD."
         )
     if isinstance(exc, aiosmtplib.SMTPConnectError):
-        return f"Unable to connect to SMTP server {host}:{port}."
+        reason = str(exc).strip()
+        base = f"Unable to connect to SMTP server {host}:{port}"
+        if reason:
+            base = f"{base} ({reason[:180]})"
+        return (
+            f"{base}. Note: Railway Free/Trial plans block outbound SMTP ports 465/587; "
+            "verify your Railway plan/egress or try port 587 STARTTLS."
+        )
     if isinstance(exc, aiosmtplib.SMTPRecipientsRefused):
         return "Recipient email address was rejected by the SMTP server."
     if isinstance(exc, aiosmtplib.SMTPException):
         return f"SMTP error ({type(exc).__name__}): {str(exc)[:300]}"
     if isinstance(exc, (TimeoutError, OSError)):
-        return f"SMTP network/timeout error connecting to {host}:{port}: {type(exc).__name__}"
+        return f"SMTP network/timeout error connecting to {host}:{port}: {type(exc).__name__} ({str(exc)[:180]})"
     if isinstance(exc, RuntimeError):
         return str(exc)
     return f"SMTP error ({type(exc).__name__}): {str(exc)[:300]}"
+
+
+def _open_ipv4_socket(host: str, port: int, timeout: int) -> socket.socket | None:
+    """Resolve IPv4 explicitly to avoid broken container IPv6 routes."""
+    try:
+        infos = socket.getaddrinfo(host, port, socket.AF_INET, socket.SOCK_STREAM)
+    except OSError:
+        return None
+    for family, socktype, proto, _, sockaddr in infos:
+        sock = None
+        try:
+            sock = socket.socket(family, socktype, proto)
+            sock.settimeout(timeout)
+            sock.connect(sockaddr)
+            sock.setblocking(False)
+            return sock
+        except OSError:
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
+    return None
 
 
 async def _aiosmtplib_send(msg: EmailMessage) -> None:
     cfg = validate_smtp_config(raise_on_error=True)
     username, password = _get_smtp_credentials()
     ssl_ctx = ssl.create_default_context()
+    sock = await asyncio.to_thread(
+        _open_ipv4_socket, cfg["host"], cfg["port"], cfg["timeout"]
+    )
+    if sock is not None:
+        await aiosmtplib.send(
+            msg,
+            hostname=cfg["host"],
+            port=None,
+            sock=sock,
+            username=username,
+            password=password,
+            start_tls=cfg["use_tls"],
+            use_tls=cfg["use_ssl"],
+            timeout=cfg["timeout"],
+            tls_context=ssl_ctx,
+        )
+        return
+
     await aiosmtplib.send(
         msg,
         hostname=cfg["host"],
@@ -366,14 +415,19 @@ async def async_test_smtp_connection(
 
         username, password = _get_smtp_credentials()
         ssl_ctx = ssl.create_default_context()
-        async with aiosmtplib.SMTP(
-            hostname=cfg["host"],
-            port=cfg["port"],
-            start_tls=cfg["use_tls"],
-            use_tls=cfg["use_ssl"],
-            timeout=cfg["timeout"],
-            tls_context=ssl_ctx,
-        ) as client:
+        sock = await asyncio.to_thread(
+            _open_ipv4_socket, cfg["host"], cfg["port"], cfg["timeout"]
+        )
+        client_kwargs = {
+            "hostname": cfg["host"],
+            "port": None if sock is not None else cfg["port"],
+            "sock": sock,
+            "start_tls": cfg["use_tls"],
+            "use_tls": cfg["use_ssl"],
+            "timeout": cfg["timeout"],
+            "tls_context": ssl_ctx,
+        }
+        async with aiosmtplib.SMTP(**client_kwargs) as client:
             await client.login(username, password)
             await client.noop()
         logger.info("SMTP connectivity test succeeded for %s:%s", host, port)
@@ -472,6 +526,7 @@ def send_team_confirmation_emails(
     sent_now = 0
     failed_now = 0
     skipped_already_sent = 0
+    abort_transport_error: str | None = None
 
     for log_id in log_ids:
         log = db.query(EmailLog).filter(EmailLog.id == log_id).one()
@@ -480,6 +535,14 @@ def send_team_confirmation_emails(
             continue
 
         attempted_now += 1
+        if abort_transport_error is not None:
+            log.status = "FAILED"
+            log.attempts += 1
+            log.error_message = abort_transport_error[:500]
+            db.commit()
+            failed_now += 1
+            continue
+
         recipient = members_by_id.get(log.team_member_id) or members_by_email.get(
             log.recipient_email.lower()
         )
@@ -504,11 +567,18 @@ def send_team_confirmation_emails(
         try:
             sender(msg)
         except Exception as exc:
+            err_text = str(exc)[:500]
             log.status = "FAILED"
             log.attempts += 1
-            log.error_message = str(exc)[:500]
+            log.error_message = err_text
             db.commit()
             failed_now += 1
+            if send_fn is None and (
+                "Unable to connect to SMTP server" in err_text
+                or "SMTP network/timeout error" in err_text
+                or "SMTP authentication failed" in err_text
+            ):
+                abort_transport_error = err_text
         else:
             log.status = "SENT"
             log.attempts += 1

@@ -295,6 +295,7 @@ export const api = {
     return request('/api/admin/students/upload', {
       method: 'POST',
       body: formData,
+      timeoutMs: 120000,
     })
   },
   downloadStudentsTemplate: () =>
@@ -321,6 +322,7 @@ export const api = {
     request('/api/admin/smtp/test', {
       method: 'POST',
       body: JSON.stringify(recipient_email ? { recipient_email } : {}),
+      timeoutMs: 120000,
     }),
   getAdminEmails: ({ status = '', team_id = '' } = {}) => {
     const params = new URLSearchParams()
@@ -332,18 +334,22 @@ export const api = {
   sendTeamEmails: (teamId) =>
     request(`/api/admin/teams/${teamId}/emails/send`, {
       method: 'POST',
+      timeoutMs: 120000,
     }),
   sendAllTeamEmails: () =>
     request('/api/admin/emails/send-all', {
       method: 'POST',
+      timeoutMs: 120000,
     }),
   retryTeamEmails: (teamId) =>
     request(`/api/admin/teams/${teamId}/emails/retry`, {
       method: 'POST',
+      timeoutMs: 120000,
     }),
   retryFailedEmails: () =>
     request('/api/admin/emails/retry-failed', {
       method: 'POST',
+      timeoutMs: 120000,
     }),
   downloadExcelReport: (filename) =>
     downloadFile(`/api/admin/reports/${filename}`, filename),

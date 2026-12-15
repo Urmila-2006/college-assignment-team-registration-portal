@@ -235,7 +235,7 @@ export default function AdminDashboardPage() {
                 Confirmation Email Delivery (Gmail SMTP)
               </h2>
               <p className="text-xs text-slate-500">
-                Admin-triggered individual emails per recipient (no CC/BCC) via smtp.gmail.com:587 (STARTTLS). Already-sent recipients are skipped automatically.
+                Admin-triggered individual emails per recipient (no CC/BCC) via configured Gmail SMTP. Already-sent recipients are skipped automatically.
               </p>
             </div>
           </div>
