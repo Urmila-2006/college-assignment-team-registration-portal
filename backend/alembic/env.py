@@ -1,10 +1,20 @@
 from logging.config import fileConfig
+from pathlib import Path
+import sys
 
 from alembic import context
+from dotenv import load_dotenv
 from sqlalchemy import create_engine, pool
 
-from app.config import get_settings
-from app.database import Base, import_all_models
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+if str(BACKEND_DIR) not in sys.path:
+    sys.path.insert(0, str(BACKEND_DIR))
+
+load_dotenv(BACKEND_DIR / ".env")
+load_dotenv(BACKEND_DIR.parent / ".env")
+
+from app.config import get_settings  # noqa: E402
+from app.database import Base, import_all_models  # noqa: E402
 
 import_all_models()
 
@@ -18,8 +28,9 @@ target_metadata = Base.metadata
 
 
 def run_migrations_offline() -> None:
+    settings.validate_database_config()
     context.configure(
-        url=settings.sqlalchemy_database_url,
+        url=settings.sqlalchemy_database_url.render_as_string(hide_password=False),
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
@@ -30,6 +41,7 @@ def run_migrations_offline() -> None:
 
 
 def run_migrations_online() -> None:
+    settings.validate_database_config()
     connectable = create_engine(
         settings.sqlalchemy_database_url,
         connect_args=settings.sqlalchemy_connect_args,

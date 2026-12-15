@@ -1,7 +1,7 @@
 """Production launcher for Railway and container deployments.
 
-Runs Alembic database migrations when DATABASE_URL is configured (with brief
-cold-start retries for internal Railway DNS), then starts Uvicorn bound to
+Validates database configuration, runs Alembic database migrations (with brief
+cold-start retries for internal Railway DNS), and starts Uvicorn bound to
 0.0.0.0 on the platform-assigned PORT.
 """
 
@@ -21,10 +21,17 @@ MIGRATION_MAX_ATTEMPTS = 3
 MIGRATION_RETRY_DELAY_SECONDS = 2
 
 
-def _has_configured_database_url() -> bool:
+def _validate_database_before_start() -> None:
     load_dotenv(BACKEND_DIR / ".env")
     load_dotenv(BACKEND_DIR.parent / ".env")
-    return bool((os.getenv("DATABASE_URL") or "").strip())
+    if str(BACKEND_DIR) not in sys.path:
+        sys.path.insert(0, str(BACKEND_DIR))
+
+    from app.config import get_settings
+
+    settings = get_settings()
+    settings.validate_database_config()
+    print(f"Database target verified: {settings.safe_database_target}", flush=True)
 
 
 def _run_migrations_with_retry() -> None:
@@ -54,22 +61,13 @@ def _run_migrations_with_retry() -> None:
 def main() -> None:
     os.chdir(BACKEND_DIR)
 
-    on_railway = bool(
-        os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID")
-    )
-    run_migrations = (os.getenv("RUN_MIGRATIONS_ON_START") or "true").strip().lower()
-    has_db_url = _has_configured_database_url()
+    try:
+        _validate_database_before_start()
+    except RuntimeError as exc:
+        print(f"[STARTUP ERROR] {exc}", flush=True)
+        raise SystemExit(1) from exc
 
-    if run_migrations in ("1", "true", "yes", "on"):
-        if on_railway and not has_db_url:
-            print(
-                "[STARTUP ERROR] DATABASE_URL is not set in Railway Variables. "
-                "Add DATABASE_URL=${{Postgres.DATABASE_URL}} in your Backend service Variables tab. "
-                "Skipping migrations and starting API in degraded mode so /health reports diagnostics.",
-                flush=True,
-            )
-        else:
-            _run_migrations_with_retry()
+    _run_migrations_with_retry()
 
     port_raw = (os.getenv("PORT") or "8000").strip()
     try:

@@ -3,11 +3,11 @@ import os
 from pathlib import Path
 import ssl
 from typing import List
-from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from dotenv import load_dotenv
 from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import URL, make_url
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ROOT_DIR = BACKEND_DIR.parent
@@ -26,8 +26,11 @@ class Settings(BaseSettings):
         extra="ignore",
     )
 
-    DATABASE_URL: str = (
-        "postgresql+pg8000://postgres:postgres@localhost:5432/college_team_portal"
+    DATABASE_URL: str = Field(
+        default="",
+        validation_alias=AliasChoices(
+            "DATABASE_URL", "DATABASE_PRIVATE_URL", "POSTGRES_URL"
+        ),
     )
     JWT_SECRET_KEY: str = Field(
         default="dev-only-change-in-production-secret-key-32-chars-min",
@@ -71,31 +74,51 @@ class Settings(BaseSettings):
     SMTP_USE_SSL: bool = False
     SMTP_TIMEOUT_SECONDS: int = 15
 
-    @property
-    def sqlalchemy_database_url(self) -> str:
-        url = self.DATABASE_URL.strip()
-        if url.startswith("postgres://"):
-            url = "postgresql+pg8000://" + url[len("postgres://") :]
-        elif url.startswith("postgresql://"):
-            url = "postgresql+pg8000://" + url[len("postgresql://") :]
+    def _raw_database_url(self) -> str:
+        raw = self.DATABASE_URL.strip()
+        if raw:
+            return raw
+        if self.is_production:
+            raise RuntimeError(
+                "DATABASE_URL is not configured in production. "
+                "Set DATABASE_URL=${{Postgres.DATABASE_URL}} in your Railway Backend service Variables."
+            )
+        return "postgresql+pg8000://postgres:postgres@localhost:5432/college_team_portal"
 
-        parsed = urlparse(url)
-        if parsed.query:
-            filtered = [
-                (k, v)
-                for k, v in parse_qsl(parsed.query, keep_blank_values=True)
-                if k.lower() not in ("sslmode", "channel_binding")
-            ]
-            url = urlunparse(parsed._replace(query=urlencode(filtered)))
-        return url
+    def validate_database_config(self) -> URL:
+        raw = self._raw_database_url()
+        parsed = make_url(raw)
+        host = (parsed.host or "").strip().lower()
+        if self.is_production and host in (
+            "",
+            "localhost",
+            "127.0.0.1",
+            "::1",
+            "0.0.0.0",
+        ):
+            raise RuntimeError(
+                f"Invalid production database host ({host or 'empty'}). "
+                "Do not use localhost in Railway; set DATABASE_URL=${{Postgres.DATABASE_URL}}."
+            )
+        return parsed
+
+    @property
+    def sqlalchemy_database_url(self) -> URL:
+        parsed = self.validate_database_config()
+        driver = parsed.drivername.lower()
+        if driver in ("postgres", "postgresql", "postgresql+psycopg2", "postgresql+psycopg"):
+            driver = "postgresql+pg8000"
+        filtered_query = {
+            k: v
+            for k, v in parsed.query.items()
+            if k.lower() not in ("sslmode", "channel_binding")
+        }
+        return parsed.set(drivername=driver, query=filtered_query)
 
     @property
     def sqlalchemy_connect_args(self) -> dict:
-        parsed = urlparse(self.DATABASE_URL.strip())
-        query_params = {
-            k.lower(): v.lower()
-            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
-        }
+        parsed = make_url(self._raw_database_url())
+        query_params = {k.lower(): str(v).lower() for k, v in parsed.query.items()}
         sslmode = query_params.get("sslmode", "")
         if sslmode in ("verify-ca", "verify-full"):
             return {"ssl_context": ssl.create_default_context()}
@@ -108,12 +131,15 @@ class Settings(BaseSettings):
 
     @property
     def safe_database_target(self) -> str:
-        parsed = urlparse(self.sqlalchemy_database_url)
-        host = parsed.hostname or "unknown-host"
-        port = parsed.port or 5432
-        db_name = parsed.path.lstrip("/") or "unknown-db"
-        user = parsed.username or "unknown-user"
-        return f"{host}:{port}/{db_name} (user={user})"
+        try:
+            parsed = make_url(self._raw_database_url())
+            host = parsed.host or "unknown-host"
+            port = parsed.port or 5432
+            db_name = parsed.database or "unknown-db"
+            user = parsed.username or "unknown-user"
+            return f"{host}:{port}/{db_name} (user={user})"
+        except Exception:
+            return "unconfigured-database"
 
     @property
     def is_production(self) -> bool:
