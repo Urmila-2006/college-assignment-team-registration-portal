@@ -1,5 +1,7 @@
+import { PORTAL_CONTACT_EMAIL } from '../config/api'
+
 export default function Footer() {
-  const contactEmail = import.meta.env.VITE_CONTACT_EMAIL || ''
+  const contactEmail = PORTAL_CONTACT_EMAIL
 
   return (
     <footer className="mt-auto border-t border-[#00FFFF]/25 bg-[#010D47] py-5 text-slate-200">

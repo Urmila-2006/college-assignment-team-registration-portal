@@ -167,3 +167,34 @@ $env:TEST_DATABASE_URL="postgresql+pg8000://postgres:YOUR_PASSWORD@localhost:543
      npm run build
      ```
    - Serve `frontend/dist` with Nginx, Caddy, or a CDN.
+
+---
+
+## Railway Two-Service Deployment Guide
+
+Deploy this repository as **two separate services** in the same Railway project (`https://github.com/Urmila-2006/college-assignment-team-registration-portal`), alongside a managed **PostgreSQL** service:
+
+### Service 1: Backend (`Root Directory: backend`)
+- **Config files**: `backend/railway.toml`, `backend/Procfile`, `backend/start.py`
+- **Build**: Railpack/Nixpacks installs `backend/requirements.txt`
+- **Start Command**: `python start.py` (runs `alembic upgrade head`, then starts Uvicorn on `0.0.0.0:$PORT` with proxy headers enabled)
+- **Health Check Path**: `/health`
+- **Required Variables**:
+  - `ENVIRONMENT=production`
+  - `DATABASE_URL=${{Postgres.DATABASE_URL}}`
+  - `JWT_SECRET_KEY=<64-char random secret>`
+  - `COOKIE_SECURE=true`
+  - `COOKIE_SAMESITE=none`
+  - `FRONTEND_URL=https://<your-frontend-service>.up.railway.app`
+  - `CORS_ORIGINS=https://<your-frontend-service>.up.railway.app`
+  - `DEFAULT_ADMIN_USERNAME`, `DEFAULT_ADMIN_EMAIL`, `DEFAULT_ADMIN_PASSWORD`
+  - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_FROM_EMAIL`, `SMTP_FROM_NAME`, `SMTP_USE_TLS`, `SMTP_USE_SSL`
+
+### Service 2: Frontend (`Root Directory: frontend`)
+- **Config files**: `frontend/railway.toml`, `frontend/Procfile`, `frontend/server.mjs`
+- **Build Command**: `npm ci && npm run build`
+- **Start Command**: `npm run start` (serves `frontend/dist` on `0.0.0.0:$PORT` with SPA history fallback and `/health`)
+- **Health Check Path**: `/health`
+- **Required Variables** (set before building so Vite embeds them):
+  - `VITE_API_BASE_URL=https://<your-backend-service>.up.railway.app`
+  - `VITE_CONTACT_EMAIL=<optional support email>`

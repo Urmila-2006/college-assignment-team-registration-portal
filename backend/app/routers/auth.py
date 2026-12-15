@@ -27,8 +27,8 @@ def _set_auth_cookie(response: Response, token: str) -> None:
         key=ACCESS_COOKIE_NAME,
         value=token,
         httponly=True,
-        samesite="lax",
-        secure=settings.COOKIE_SECURE,
+        samesite=settings.resolved_cookie_samesite,
+        secure=settings.resolved_cookie_secure,
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/",
     )
@@ -152,8 +152,8 @@ def logout(response: Response):
         key=ACCESS_COOKIE_NAME,
         path="/",
         httponly=True,
-        samesite="lax",
-        secure=settings.COOKIE_SECURE,
+        samesite=settings.resolved_cookie_samesite,
+        secure=settings.resolved_cookie_secure,
     )
     return {"message": "Logged out successfully."}
 

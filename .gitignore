@@ -11,14 +11,16 @@ venv/
 .coverage
 htmlcov/
 
-# Environment & Secrets (keep .env.example only)
+# Environment & Secrets (keep .env.example templates only)
 .env
 .env.*
 !.env.example
 backend/.env
 backend/.env.*
+!backend/.env.example
 frontend/.env
 frontend/.env.*
+!frontend/.env.example
 *firebase*adminsdk*.json
 serviceAccountKey*.json
 *service-account*.json

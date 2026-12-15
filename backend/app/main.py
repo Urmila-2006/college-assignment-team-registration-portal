@@ -6,6 +6,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 # Load environment variables from backend/.env and workspace .env at entry point
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
@@ -35,6 +36,11 @@ async def lifespan(_app: FastAPI):
             smtp_status["use_ssl"],
         )
 
+    if settings.is_production and settings.JWT_SECRET_KEY.startswith("dev-only-"):
+        logger.warning(
+            "Default JWT_SECRET_KEY is in use in production; configure a strong random secret in Railway environment variables."
+        )
+
     db_status = verify_database_connection()
     if not db_status["connected"]:
         logger.error("Database startup check failed: %s", db_status["message"])
@@ -42,11 +48,12 @@ async def lifespan(_app: FastAPI):
         logger.warning("Database schema incomplete: %s", db_status["message"])
     else:
         logger.info(db_status["message"])
-        try:
-            with SessionLocal() as db:
-                ensure_seed_data(db)
-        except Exception as exc:
-            logger.error("Startup seed failed: %s", type(exc).__name__)
+        if settings.AUTO_SEED_ON_STARTUP:
+            try:
+                with SessionLocal() as db:
+                    ensure_seed_data(db)
+            except Exception as exc:
+                logger.error("Startup seed failed: %s", type(exc).__name__)
     yield
 
 
@@ -60,8 +67,9 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=settings.cors_origins_list,
+    allow_origin_regex=settings.CORS_ORIGIN_REGEX.strip() or None,
     allow_credentials=True,
-    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
     expose_headers=["Content-Disposition"],
 )
@@ -72,8 +80,16 @@ app.include_router(teams.router)
 app.include_router(admin.router)
 
 
-@app.get("/api/health")
-def health_check():
+@app.get("/")
+def service_root():
+    return {
+        "service": "College Team Registration Portal API",
+        "status": "ok",
+        "health": "/health",
+    }
+
+
+def _build_health_response():
     status_info = verify_database_connection()
     if status_info["connected"] and not status_info["missing_tables"]:
         return {
@@ -81,10 +97,23 @@ def health_check():
             "database": "connected",
             "target": status_info["target"],
         }
-    return {
-        "status": "degraded",
-        "database": "connected" if status_info["connected"] else "disconnected",
-        "target": status_info["target"],
-        "missing_tables": status_info["missing_tables"],
-        "detail": status_info["message"],
-    }
+    return JSONResponse(
+        status_code=503,
+        content={
+            "status": "degraded",
+            "database": "connected" if status_info["connected"] else "disconnected",
+            "target": status_info["target"],
+            "missing_tables": status_info["missing_tables"],
+            "detail": status_info["message"],
+        },
+    )
+
+
+@app.get("/health")
+def root_health_check():
+    return _build_health_response()
+
+
+@app.get("/api/health")
+def health_check():
+    return _build_health_response()

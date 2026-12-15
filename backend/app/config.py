@@ -1,4 +1,5 @@
 from functools import lru_cache
+import os
 from pathlib import Path
 from typing import List
 from urllib.parse import urlparse
@@ -29,8 +30,14 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = "dev-only-change-in-production-secret-key-32-chars-min"
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
+    ENVIRONMENT: str = "development"
+    PORT: int = 8000
+    AUTO_SEED_ON_STARTUP: bool = True
     COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = ""
+    FRONTEND_URL: str = ""
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    CORS_ORIGIN_REGEX: str = ""
 
     DEFAULT_ADMIN_USERNAME: str = "admin"
     DEFAULT_ADMIN_EMAIL: str = "admin@college.edu"
@@ -77,8 +84,33 @@ class Settings(BaseSettings):
         return f"{host}:{port}/{db_name} (user={user})"
 
     @property
+    def is_production(self) -> bool:
+        return self.ENVIRONMENT.strip().lower() == "production" or bool(
+            os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID")
+        )
+
+    @property
+    def resolved_cookie_secure(self) -> bool:
+        return bool(self.COOKIE_SECURE or os.getenv("RAILWAY_ENVIRONMENT"))
+
+    @property
+    def resolved_cookie_samesite(self) -> str:
+        val = self.COOKIE_SAMESITE.strip().lower()
+        if val in ("lax", "strict", "none"):
+            return val
+        return "none" if self.resolved_cookie_secure else "lax"
+
+    @property
     def cors_origins_list(self) -> List[str]:
-        return [o.strip() for o in self.CORS_ORIGINS.split(",") if o.strip()]
+        raw_items = list(self.CORS_ORIGINS.split(","))
+        if self.FRONTEND_URL.strip():
+            raw_items.append(self.FRONTEND_URL.strip())
+        seen: list[str] = []
+        for item in raw_items:
+            normalized = item.strip().rstrip("/")
+            if normalized and normalized not in seen:
+                seen.append(normalized)
+        return seen
 
 
 @lru_cache

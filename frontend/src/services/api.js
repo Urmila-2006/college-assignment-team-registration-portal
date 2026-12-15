@@ -1,4 +1,7 @@
-const API_BASE = (import.meta.env.VITE_API_BASE_URL || '').replace(/\/$/, '')
+import {
+  API_REQUEST_TIMEOUT_MS,
+  buildApiUrl,
+} from '../config/api'
 
 const TOKEN_KEYS = {
   student: 'portal_student_token',
@@ -106,11 +109,36 @@ function handleUnauthorizedResponse(path) {
   }
 }
 
+async function fetchWithTimeout(url, fetchOptions, timeoutMs = API_REQUEST_TIMEOUT_MS) {
+  const controller = new AbortController()
+  const timeoutId = setTimeout(() => controller.abort(), timeoutMs)
+  try {
+    return await fetch(url, {
+      ...fetchOptions,
+      signal: fetchOptions.signal || controller.signal,
+    })
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      throw new ApiError(
+        'The server took too long to respond. Please try again.',
+        408
+      )
+    }
+    throw new ApiError(
+      'Unable to reach the server. Please check your connection and backend URL.',
+      0
+    )
+  } finally {
+    clearTimeout(timeoutId)
+  }
+}
+
 async function request(path, options = {}) {
-  const url = `${API_BASE}${path}`
+  const url = buildApiUrl(path)
   const isFormData = options.body instanceof FormData
   const expectedRole = options.authRole || resolveExpectedRoleForPath(path)
   const token = isPublicAuthPath(path) ? null : getAuthToken(expectedRole)
+  const { timeoutMs, authRole: _authRole, ...fetchOverrides } = options
 
   const headers = {
     ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
@@ -118,11 +146,15 @@ async function request(path, options = {}) {
     ...(options.headers || {}),
   }
 
-  const res = await fetch(url, {
-    credentials: 'include',
-    ...options,
-    headers,
-  })
+  const res = await fetchWithTimeout(
+    url,
+    {
+      credentials: 'include',
+      ...fetchOverrides,
+      headers,
+    },
+    timeoutMs || API_REQUEST_TIMEOUT_MS
+  )
 
   if (!res.ok) {
     if (res.status === 401) {
@@ -158,14 +190,18 @@ async function request(path, options = {}) {
 }
 
 async function downloadFile(path, fallbackFilename) {
-  const url = `${API_BASE}${path}`
+  const url = buildApiUrl(path)
   const expectedRole = resolveExpectedRoleForPath(path)
   const token = getAuthToken(expectedRole)
-  const res = await fetch(url, {
-    method: 'GET',
-    credentials: 'include',
-    headers: token ? { Authorization: `Bearer ${token}` } : {},
-  })
+  const res = await fetchWithTimeout(
+    url,
+    {
+      method: 'GET',
+      credentials: 'include',
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    },
+    60000
+  )
   if (!res.ok) {
     if (res.status === 401) {
       handleUnauthorizedResponse(path)
@@ -196,6 +232,8 @@ async function downloadFile(path, fallbackFilename) {
 }
 
 export const api = {
+  healthCheck: () => request('/api/health'),
+
   // Auth
   studentLogin: (registration_number, password) =>
     request('/api/auth/student/login', {

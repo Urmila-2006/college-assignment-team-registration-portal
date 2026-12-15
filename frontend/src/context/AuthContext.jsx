@@ -11,21 +11,29 @@ const AuthContext = createContext(null)
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
+  const [authError, setAuthError] = useState('')
 
   const refreshSession = useCallback(async () => {
     const token = getAuthToken()
     if (!token) {
       setUser(null)
+      setAuthError('')
       setLoading(false)
       return null
     }
     try {
       const me = await api.getMe()
       setUser(me)
+      setAuthError('')
       return me
-    } catch {
-      clearAuthSession()
-      setUser(null)
+    } catch (err) {
+      if (err?.status === 401 || err?.status === 403) {
+        clearAuthSession()
+        setUser(null)
+        setAuthError('')
+      } else {
+        setAuthError(err?.message || 'Unable to verify session with server.')
+      }
       return null
     } finally {
       setLoading(false)
@@ -79,6 +87,7 @@ export function AuthProvider({ children }) {
       value={{
         user,
         loading,
+        authError,
         refreshSession,
         loginStudent,
         loginAdmin,
