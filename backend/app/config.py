@@ -1,10 +1,12 @@
 from functools import lru_cache
 import os
 from pathlib import Path
+import ssl
 from typing import List
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from dotenv import load_dotenv
+from pydantic import AliasChoices, Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -27,7 +29,10 @@ class Settings(BaseSettings):
     DATABASE_URL: str = (
         "postgresql+pg8000://postgres:postgres@localhost:5432/college_team_portal"
     )
-    JWT_SECRET_KEY: str = "dev-only-change-in-production-secret-key-32-chars-min"
+    JWT_SECRET_KEY: str = Field(
+        default="dev-only-change-in-production-secret-key-32-chars-min",
+        validation_alias=AliasChoices("JWT_SECRET_KEY", "JWT_SECRET"),
+    )
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
     ENVIRONMENT: str = "development"
@@ -37,6 +42,7 @@ class Settings(BaseSettings):
     COOKIE_SAMESITE: str = ""
     FRONTEND_URL: str = ""
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    CORS_ALLOWED_ORIGINS: str = ""
     CORS_ORIGIN_REGEX: str = ""
 
     DEFAULT_ADMIN_USERNAME: str = "admin"
@@ -69,10 +75,36 @@ class Settings(BaseSettings):
     def sqlalchemy_database_url(self) -> str:
         url = self.DATABASE_URL.strip()
         if url.startswith("postgres://"):
-            return "postgresql+pg8000://" + url[len("postgres://") :]
-        if url.startswith("postgresql://"):
-            return "postgresql+pg8000://" + url[len("postgresql://") :]
+            url = "postgresql+pg8000://" + url[len("postgres://") :]
+        elif url.startswith("postgresql://"):
+            url = "postgresql+pg8000://" + url[len("postgresql://") :]
+
+        parsed = urlparse(url)
+        if parsed.query:
+            filtered = [
+                (k, v)
+                for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+                if k.lower() not in ("sslmode", "channel_binding")
+            ]
+            url = urlunparse(parsed._replace(query=urlencode(filtered)))
         return url
+
+    @property
+    def sqlalchemy_connect_args(self) -> dict:
+        parsed = urlparse(self.DATABASE_URL.strip())
+        query_params = {
+            k.lower(): v.lower()
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+        }
+        sslmode = query_params.get("sslmode", "")
+        if sslmode in ("verify-ca", "verify-full"):
+            return {"ssl_context": ssl.create_default_context()}
+        if sslmode == "require":
+            ctx = ssl.create_default_context()
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE
+            return {"ssl_context": ctx}
+        return {}
 
     @property
     def safe_database_target(self) -> str:
@@ -103,6 +135,8 @@ class Settings(BaseSettings):
     @property
     def cors_origins_list(self) -> List[str]:
         raw_items = list(self.CORS_ORIGINS.split(","))
+        if self.CORS_ALLOWED_ORIGINS.strip():
+            raw_items.extend(self.CORS_ALLOWED_ORIGINS.split(","))
         if self.FRONTEND_URL.strip():
             raw_items.append(self.FRONTEND_URL.strip())
         seen: list[str] = []

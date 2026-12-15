@@ -1,6 +1,6 @@
 from collections.abc import Generator
 
-from sqlalchemy import create_engine, inspect, text
+from sqlalchemy import create_engine, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -18,6 +18,7 @@ REQUIRED_TABLES = (
 
 engine = create_engine(
     settings.sqlalchemy_database_url,
+    connect_args=settings.sqlalchemy_connect_args,
     pool_pre_ping=True,
     pool_size=settings.DB_POOL_SIZE,
     max_overflow=settings.DB_MAX_OVERFLOW,
@@ -51,7 +52,10 @@ def verify_database_connection() -> dict:
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-            existing_tables = set(inspect(conn).get_table_names(schema="public"))
+            rows = conn.execute(
+                text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+            ).fetchall()
+            existing_tables = {row[0] for row in rows}
     except Exception as exc:
         msg = str(exc)
         if "10061" in msg or "Connection refused" in msg or "Can't create a connection" in msg:

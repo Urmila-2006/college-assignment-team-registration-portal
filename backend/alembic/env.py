@@ -32,6 +32,7 @@ def run_migrations_offline() -> None:
 def run_migrations_online() -> None:
     connectable = create_engine(
         settings.sqlalchemy_database_url,
+        connect_args=settings.sqlalchemy_connect_args,
         poolclass=pool.NullPool,
         future=True,
     )

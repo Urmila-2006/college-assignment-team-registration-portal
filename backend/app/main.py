@@ -18,6 +18,12 @@ from app.routers import admin, auth, students, teams
 from app.seed import ensure_seed_data
 from app.services.email_service import validate_smtp_config
 
+if not logging.getLogger().handlers:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s [%(name)s] %(message)s",
+    )
+
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
@@ -61,6 +67,9 @@ app = FastAPI(
     title="College Team Registration Portal API",
     version="1.0.0",
     description="Production API for college student team registration, validation, locking, and Excel reporting.",
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
     lifespan=lifespan,
 )
 
