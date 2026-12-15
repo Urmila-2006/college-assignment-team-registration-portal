@@ -1,6 +1,15 @@
-const rawBaseUrl = import.meta.env.VITE_API_BASE_URL || ''
+function normalizeBaseUrl(rawValue) {
+  const trimmed = (rawValue || '').trim().replace(/\/+$/, '')
+  if (!trimmed) return ''
+  if (/^https?:\/\//i.test(trimmed)) return trimmed
+  const scheme =
+    trimmed.startsWith('localhost') || trimmed.startsWith('127.0.0.1')
+      ? 'http://'
+      : 'https://'
+  return `${scheme}${trimmed}`
+}
 
-export const API_BASE_URL = rawBaseUrl.trim().replace(/\/+$/, '')
+export const API_BASE_URL = normalizeBaseUrl(import.meta.env.VITE_API_BASE_URL)
 export const API_REQUEST_TIMEOUT_MS = Number(
   import.meta.env.VITE_API_TIMEOUT_MS || 30000
 )

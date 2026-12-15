@@ -26,7 +26,7 @@ const MIME_TYPES = {
   '.txt': 'text/plain; charset=utf-8',
 }
 
-function sendFile(res, filePath, statusCode = 200) {
+function sendFile(res, filePath, method = 'GET', statusCode = 200) {
   const ext = path.extname(filePath).toLowerCase()
   const contentType = MIME_TYPES[ext] || 'application/octet-stream'
   const isHtml = ext === '.html'
@@ -40,6 +40,11 @@ function sendFile(res, filePath, statusCode = 200) {
         ? 'public, max-age=31536000, immutable'
         : 'public, max-age=3600',
   })
+
+  if (method === 'HEAD') {
+    res.end()
+    return
+  }
 
   const stream = fs.createReadStream(filePath)
   stream.on('error', () => {
@@ -75,7 +80,7 @@ const server = http.createServer((req, res) => {
     fs.existsSync(candidatePath) &&
     fs.statSync(candidatePath).isFile()
   ) {
-    sendFile(res, candidatePath)
+    sendFile(res, candidatePath, req.method)
     return
   }
 
@@ -93,7 +98,7 @@ const server = http.createServer((req, res) => {
     return
   }
 
-  sendFile(res, INDEX_HTML)
+  sendFile(res, INDEX_HTML, req.method)
 })
 
 server.listen(PORT, HOST, () => {

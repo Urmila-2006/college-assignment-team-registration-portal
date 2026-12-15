@@ -39,6 +39,7 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 480
     ENVIRONMENT: str = "development"
+    ENABLE_API_DOCS: bool = True
     PORT: int = 8000
     AUTO_SEED_ON_STARTUP: bool = True
     COOKIE_SECURE: bool = False
@@ -168,7 +169,16 @@ class Settings(BaseSettings):
         seen: list[str] = []
         for item in raw_items:
             normalized = item.strip().rstrip("/")
-            if normalized and normalized not in seen:
+            if not normalized:
+                continue
+            if "://" not in normalized:
+                scheme = (
+                    "http://"
+                    if normalized.startswith(("localhost", "127.0.0.1"))
+                    else "https://"
+                )
+                normalized = f"{scheme}{normalized}"
+            if normalized not in seen:
                 seen.append(normalized)
         return seen
 
