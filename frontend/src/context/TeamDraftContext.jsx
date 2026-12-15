@@ -1,0 +1,148 @@
+import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import { emptyMemberDraft } from '../services/validation'
+import { useAuth } from './AuthContext'
+
+const TeamDraftContext = createContext(null)
+const STORAGE_KEY_PREFIX = 'college_team_draft_'
+
+export function TeamDraftProvider({ children }) {
+  const { user } = useAuth()
+  const [rulesAccepted, setRulesAccepted] = useState(false)
+  const [teamSize, setTeamSizeState] = useState(2)
+  const [members, setMembers] = useState([emptyMemberDraft(), emptyMemberDraft()])
+  const [leaderProfile, setLeaderProfile] = useState(null)
+  const [submittedTeam, setSubmittedTeam] = useState(null)
+
+  const storageKey = user?.role === 'student' ? `${STORAGE_KEY_PREFIX}${user.identifier}` : null
+
+  useEffect(() => {
+    if (!storageKey) {
+      setRulesAccepted(false)
+      setTeamSizeState(2)
+      setMembers([emptyMemberDraft(), emptyMemberDraft()])
+      setLeaderProfile(null)
+      setSubmittedTeam(null)
+      return
+    }
+    try {
+      const saved = sessionStorage.getItem(storageKey)
+      if (saved) {
+        const parsed = JSON.parse(saved)
+        if (typeof parsed.rulesAccepted === 'boolean') {
+          setRulesAccepted(parsed.rulesAccepted)
+        }
+        if ([2, 3, 4].includes(parsed.teamSize)) {
+          setTeamSizeState(parsed.teamSize)
+        }
+        if (Array.isArray(parsed.members) && parsed.members.length >= 2) {
+          setMembers(parsed.members)
+        }
+      }
+    } catch {
+      // ignore corrupted session draft
+    }
+  }, [storageKey])
+
+  useEffect(() => {
+    if (!storageKey) return
+    try {
+      sessionStorage.setItem(
+        storageKey,
+        JSON.stringify({ rulesAccepted, teamSize, members })
+      )
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [storageKey, rulesAccepted, teamSize, members])
+
+  const applyLeaderProfile = useCallback((profile) => {
+    setLeaderProfile(profile)
+    setMembers((prev) => {
+      const next = [...prev]
+      const currentLeader = next[0] || emptyMemberDraft()
+      next[0] = {
+        ...currentLeader,
+        student_name: profile.name || currentLeader.student_name,
+        registration_number:
+          profile.registration_number || currentLeader.registration_number,
+        gender: profile.gender || currentLeader.gender,
+        mobile_number: profile.mobile_number || currentLeader.mobile_number,
+        email: profile.email || currentLeader.email,
+        cgpa:
+          profile.cgpa !== null && profile.cgpa !== undefined
+            ? String(profile.cgpa)
+            : currentLeader.cgpa,
+        section: profile.section || currentLeader.section,
+        official_group: profile.group_name || currentLeader.official_group || '',
+        verified: true,
+        verifyMessage: 'Verified Logged-in Student',
+        lockedFields: {
+          student_name: true,
+          registration_number: true,
+          gender: Boolean(profile.gender),
+          section: Boolean(profile.section),
+        },
+      }
+      return next
+    })
+  }, [])
+
+  const setTeamSize = useCallback((newSize) => {
+    const size = Number(newSize)
+    if (![2, 3, 4].includes(size)) return
+    setTeamSizeState(size)
+    setMembers((prev) => {
+      if (prev.length === size) return prev
+      if (prev.length > size) return prev.slice(0, size)
+      const expanded = [...prev]
+      while (expanded.length < size) {
+        expanded.push(emptyMemberDraft())
+      }
+      return expanded
+    })
+  }, [])
+
+  const updateMember = useCallback((index, patch) => {
+    setMembers((prev) =>
+      prev.map((m, i) => (i === index ? { ...m, ...patch } : m))
+    )
+  }, [])
+
+  const clearDraft = useCallback(() => {
+    if (storageKey) {
+      sessionStorage.removeItem(storageKey)
+    }
+    setRulesAccepted(false)
+    setTeamSizeState(2)
+    setMembers([emptyMemberDraft(), emptyMemberDraft()])
+  }, [storageKey])
+
+  return (
+    <TeamDraftContext.Provider
+      value={{
+        rulesAccepted,
+        setRulesAccepted,
+        teamSize,
+        setTeamSize,
+        members,
+        setMembers,
+        updateMember,
+        leaderProfile,
+        applyLeaderProfile,
+        submittedTeam,
+        setSubmittedTeam,
+        clearDraft,
+      }}
+    >
+      {children}
+    </TeamDraftContext.Provider>
+  )
+}
+
+export function useTeamDraft() {
+  const ctx = useContext(TeamDraftContext)
+  if (!ctx) {
+    throw new Error('useTeamDraft must be used inside TeamDraftProvider')
+  }
+  return ctx
+}

@@ -1,0 +1,285 @@
+export function SkeletonBox({ className = '' }) {
+  return <div aria-hidden="true" className={`skeleton rounded-xl ${className}`} />
+}
+
+export function SkeletonText({ className = 'h-4 w-full' }) {
+  return <div aria-hidden="true" className={`skeleton rounded-md ${className}`} />
+}
+
+export function StatCardSkeleton() {
+  return (
+    <div
+      aria-hidden="true"
+      className="portal-card flex items-center justify-between p-5"
+    >
+      <div className="space-y-2.5">
+        <SkeletonText className="h-3 w-28" />
+        <SkeletonText className="h-8 w-16" />
+      </div>
+      <SkeletonBox className="h-12 w-12 rounded-2xl" />
+    </div>
+  )
+}
+
+export function AdminDashboardSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading admin dashboard"
+      className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-2">
+          <SkeletonText className="h-7 w-48" />
+          <SkeletonText className="h-4 w-64" />
+        </div>
+        <div className="flex gap-2.5">
+          <SkeletonBox className="h-10 w-36" />
+          <SkeletonBox className="h-10 w-36" />
+        </div>
+      </div>
+
+      {/* Progress Bar Card */}
+      <div className="portal-card p-6 space-y-3">
+        <div className="flex justify-between">
+          <SkeletonText className="h-4 w-56" />
+          <SkeletonText className="h-4 w-24" />
+        </div>
+        <SkeletonBox className="h-3 w-full rounded-full" />
+      </div>
+
+      {/* 9 Stat Cards */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {Array.from({ length: 9 }).map((_, idx) => (
+          <StatCardSkeleton key={idx} />
+        ))}
+      </div>
+
+      {/* Email Delivery Card */}
+      <div className="portal-card p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-3">
+          <SkeletonBox className="h-11 w-11 rounded-2xl" />
+          <div className="space-y-2">
+            <SkeletonText className="h-4 w-48" />
+            <SkeletonText className="h-3 w-72" />
+          </div>
+        </div>
+        <div className="flex gap-3">
+          <SkeletonBox className="h-10 w-44" />
+          <SkeletonBox className="h-10 w-40" />
+        </div>
+      </div>
+
+      {/* Quick Navigation Cards */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, idx) => (
+          <div key={idx} className="portal-card p-5 space-y-2.5">
+            <SkeletonText className="h-5 w-40" />
+            <SkeletonText className="h-3 w-full" />
+            <SkeletonText className="h-3 w-4/5" />
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function TableSkeleton({ rows = 7, cols = 6 }) {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading table data"
+      className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm"
+    >
+      <div className="bg-[#010D47]/90 px-4 py-3.5 grid gap-4" style={{ gridTemplateColumns: `repeat(${cols}, minmax(80px, 1fr))` }}>
+        {Array.from({ length: cols }).map((_, idx) => (
+          <div key={idx} className="h-3 rounded bg-white/25" />
+        ))}
+      </div>
+      <div className="divide-y divide-slate-200">
+        {Array.from({ length: rows }).map((_, rIdx) => (
+          <div
+            key={rIdx}
+            className="px-4 py-3.5 grid gap-4 items-center"
+            style={{ gridTemplateColumns: `repeat(${cols}, minmax(80px, 1fr))` }}
+          >
+            {Array.from({ length: cols }).map((__, cIdx) => (
+              <SkeletonText
+                key={cIdx}
+                className={cIdx === 1 ? 'h-4 w-3/4' : 'h-4 w-full'}
+              />
+            ))}
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+export function TeamDetailsSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading team details"
+      className="mx-auto max-w-5xl px-4 py-8 sm:px-6 space-y-6"
+    >
+      <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div className="bg-[#010D47]/90 px-6 py-6 sm:px-8 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-2.5">
+            <div className="h-5 w-44 rounded-full bg-white/20" />
+            <div className="h-8 w-40 rounded-lg bg-white/25" />
+            <div className="h-4 w-64 rounded bg-white/15" />
+          </div>
+          <div className="h-20 w-44 rounded-2xl bg-white/15" />
+        </div>
+        <div className="p-6 sm:p-8 space-y-6">
+          <TableSkeleton rows={3} cols={6} />
+          <div className="rounded-2xl border border-slate-200 p-4 space-y-2">
+            <SkeletonText className="h-4 w-56" />
+            <SkeletonText className="h-3 w-full" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function TeamSizeSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading team size selection"
+      className="mx-auto max-w-4xl px-4 py-8 sm:px-6 space-y-6"
+    >
+      <SkeletonBox className="h-14 w-full rounded-2xl" />
+      <div className="rounded-3xl border border-slate-200 bg-white p-6 sm:p-8 space-y-6">
+        <div className="flex items-center gap-3">
+          <SkeletonBox className="h-11 w-11 rounded-2xl" />
+          <div className="space-y-2">
+            <SkeletonText className="h-6 w-52" />
+            <SkeletonText className="h-4 w-80" />
+          </div>
+        </div>
+        <SkeletonBox className="h-24 w-full rounded-2xl" />
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <SkeletonBox className="h-20 w-full" />
+          <SkeletonBox className="h-20 w-full" />
+        </div>
+        <div className="flex justify-between pt-2">
+          <SkeletonBox className="h-10 w-36" />
+          <SkeletonBox className="h-10 w-44" />
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function TeamMembersSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading member forms"
+      className="mx-auto max-w-5xl px-4 py-8 sm:px-6 space-y-6"
+    >
+      <SkeletonBox className="h-14 w-full rounded-2xl" />
+      <SkeletonBox className="h-20 w-full rounded-2xl" />
+      {Array.from({ length: 2 }).map((_, idx) => (
+        <div key={idx} className="rounded-2xl border border-slate-200 bg-white overflow-hidden">
+          <SkeletonBox className="h-12 w-full rounded-none" />
+          <div className="p-5 space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+              <SkeletonBox className="h-10 w-full" />
+              <SkeletonBox className="h-10 w-full" />
+              <SkeletonBox className="h-10 w-full" />
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+              <SkeletonBox className="h-10 w-full" />
+              <SkeletonBox className="h-10 w-full" />
+              <SkeletonBox className="h-10 w-full" />
+              <SkeletonBox className="h-10 w-full" />
+            </div>
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+              <SkeletonBox className="h-16 w-full" />
+              <SkeletonBox className="h-16 w-full" />
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+export function SubmissionSuccessSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading confirmation"
+      className="mx-auto max-w-4xl px-4 py-8 sm:px-6 space-y-6"
+    >
+      <SkeletonBox className="h-14 w-full rounded-2xl" />
+      <div className="rounded-3xl border border-slate-200 bg-white overflow-hidden">
+        <SkeletonBox className="h-36 w-full rounded-none" />
+        <div className="p-6 sm:p-8 space-y-6">
+          <SkeletonBox className="h-28 w-full rounded-2xl" />
+          <SkeletonBox className="h-14 w-full rounded-xl" />
+          <div className="flex justify-center">
+            <SkeletonBox className="h-11 w-60" />
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
+
+export function ReportsGridSkeleton() {
+  return (
+    <div aria-busy="true" aria-label="Loading reports" className="space-y-6">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {Array.from({ length: 6 }).map((_, idx) => (
+          <div key={idx} className="portal-card p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <SkeletonBox className="h-10 w-10" />
+              <SkeletonBox className="h-6 w-20 rounded-full" />
+            </div>
+            <div className="space-y-2">
+              <SkeletonText className="h-5 w-44" />
+              <SkeletonText className="h-3 w-48" />
+            </div>
+            <SkeletonBox className="h-9 w-full" />
+          </div>
+        ))}
+      </div>
+      <div className="portal-card p-6 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <SkeletonBox className="h-12 w-12 rounded-2xl" />
+          <div className="space-y-2">
+            <SkeletonText className="h-5 w-56" />
+            <SkeletonText className="h-3 w-72" />
+          </div>
+        </div>
+        <SkeletonBox className="h-10 w-52" />
+      </div>
+    </div>
+  )
+}
+
+export function PageSessionSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Verifying session"
+      className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 space-y-6"
+    >
+      <div className="space-y-2">
+        <SkeletonText className="h-7 w-52" />
+        <SkeletonText className="h-4 w-72" />
+      </div>
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <StatCardSkeleton />
+        <StatCardSkeleton />
+        <StatCardSkeleton />
+      </div>
+      <TableSkeleton rows={5} cols={5} />
+    </div>
+  )
+}

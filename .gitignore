@@ -1,0 +1,53 @@
+# Python / FastAPI
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Environment & Secrets (keep .env.example only)
+.env
+.env.*
+!.env.example
+backend/.env
+backend/.env.*
+frontend/.env
+frontend/.env.*
+*firebase*adminsdk*.json
+serviceAccountKey*.json
+*service-account*.json
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local Databases & Student PII Data
+*.db
+*.sqlite
+*.sqlite3
+backend/data/*.xlsx
+backend/data/*.csv
+
+# Node / React / Vite
+node_modules/
+dist/
+build/
+frontend/dist/
+frontend/.vite/
+
+# Logs, Temp Files & IDEs
+*.log
+*.tmp
+*.temp
+*.bak
+*.swp
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

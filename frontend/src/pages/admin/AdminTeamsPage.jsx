@@ -1,0 +1,309 @@
+import { useCallback, useEffect, useState } from 'react'
+import { Link, useLocation } from 'react-router-dom'
+import { Eye, Search, Trash2 } from 'lucide-react'
+import { api } from '../../services/api'
+import { ALL_SECTIONS } from '../../services/validation'
+import { TableSkeleton } from '../../components/Skeletons'
+import AlertBanner from '../../components/AlertBanner'
+import ConfirmDialog from '../../components/ConfirmDialog'
+
+export default function AdminTeamsPage() {
+  const location = useLocation()
+  const [teams, setTeams] = useState([])
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+
+  const [groupFilter, setGroupFilter] = useState('')
+  const [sizeFilter, setSizeFilter] = useState('')
+  const [sectionFilter, setSectionFilter] = useState('')
+  const [search, setSearch] = useState('')
+  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [page, setPage] = useState(1)
+  const [totalPages, setTotalPages] = useState(1)
+  const [totalCount, setTotalCount] = useState(0)
+  const [clearTarget, setClearTarget] = useState(null)
+  const [clearing, setClearing] = useState(false)
+  const [clearNotice, setClearNotice] = useState(location.state?.clearedMessage || '')
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search)
+      setPage(1)
+    }, 250)
+    return () => clearTimeout(timer)
+  }, [search])
+
+  const fetchTeams = useCallback(async () => {
+    setLoading(true)
+    setError('')
+    try {
+      const data = await api.getAdminTeams({
+        group_name: groupFilter,
+        team_size: sizeFilter,
+        section: sectionFilter,
+        search: debouncedSearch.trim(),
+        page,
+        page_size: 20,
+      })
+      if (Array.isArray(data)) {
+        setTeams(data)
+        setTotalPages(1)
+        setTotalCount(data.length)
+      } else {
+        setTeams(data.items || [])
+        setTotalPages(data.total_pages || 1)
+        setTotalCount(data.total || 0)
+      }
+    } catch (err) {
+      setError(err.message || 'Failed to load teams.')
+    } finally {
+      setLoading(false)
+    }
+  }, [groupFilter, sizeFilter, sectionFilter, debouncedSearch, page])
+
+  useEffect(() => {
+    fetchTeams()
+  }, [fetchTeams])
+
+  const handleConfirmClearTeam = async () => {
+    if (!clearTarget) return
+    setClearing(true)
+    setError('')
+    setClearNotice('')
+    try {
+      const res = await api.clearAdminTeam(clearTarget.id)
+      setClearTarget(null)
+      setClearNotice(res.message)
+      await fetchTeams()
+    } catch (err) {
+      setClearTarget(null)
+      setError(err.message || 'Failed to clear team.')
+    } finally {
+      setClearing(false)
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
+      <div>
+        <h1 className="text-2xl font-extrabold text-[#010D47]">
+          Team Management
+        </h1>
+        <p className="text-sm text-slate-500">
+          Filter registered teams by group, team size, section, or search by
+          team number / registration number.
+        </p>
+      </div>
+
+      <div className="portal-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="relative lg:col-span-2">
+          <Search className="h-4 w-4 text-slate-400 absolute left-3.5 top-3" />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search Team No, Reg. No, or Student Name..."
+            className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
+          />
+        </div>
+
+        <select
+          value={groupFilter}
+          onChange={(e) => setGroupFilter(e.target.value)}
+          className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+        >
+          <option value="">All Groups</option>
+          <option value="Group A">Group A</option>
+          <option value="Group B">Group B</option>
+        </select>
+
+        <select
+          value={sizeFilter}
+          onChange={(e) => setSizeFilter(e.target.value)}
+          className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+        >
+          <option value="">All Sizes</option>
+          <option value="2">2 Members</option>
+          <option value="3">3 Members</option>
+          <option value="4">4 Members</option>
+        </select>
+
+        <select
+          value={sectionFilter}
+          onChange={(e) => setSectionFilter(e.target.value)}
+          className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
+        >
+          <option value="">All Sections</option>
+          {ALL_SECTIONS.map((s) => (
+            <option key={s} value={s}>
+              Section {s}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {clearNotice && <AlertBanner type="success">{clearNotice}</AlertBanner>}
+      {error && <AlertBanner type="error">{error}</AlertBanner>}
+
+      {loading ? (
+        <TableSkeleton rows={6} cols={8} />
+      ) : (
+        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+          <table className="min-w-full divide-y divide-slate-200 text-sm">
+            <thead className="bg-[#010D47] text-white">
+              <tr className="text-left text-xs font-bold uppercase tracking-wider">
+                <th className="px-4 py-3">Team Number</th>
+                <th className="px-4 py-3">Group</th>
+                <th className="px-4 py-3">Size</th>
+                <th className="px-4 py-3">Team Leader</th>
+                <th className="px-4 py-3">Members &amp; Sections</th>
+                <th className="px-4 py-3">Emails</th>
+                <th className="px-4 py-3">Submitted</th>
+                <th className="px-4 py-3 text-right">Details</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-200">
+              {teams.length === 0 ? (
+                <tr>
+                  <td
+                    colSpan={8}
+                    className="px-4 py-8 text-center text-sm text-slate-500"
+                  >
+                    No teams match the selected filters.
+                  </td>
+                </tr>
+              ) : (
+                teams.map((team) => (
+                  <tr key={team.id} className="hover:bg-slate-50/70">
+                    <td className="px-4 py-3 font-mono text-sm font-extrabold text-[#010D47]">
+                      {team.team_number}
+                    </td>
+                    <td className="px-4 py-3">
+                      <span
+                        className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                          team.group_name === 'Group A'
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {team.group_name}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 font-semibold text-slate-800">
+                      {team.team_size} Members
+                    </td>
+                    <td className="px-4 py-3">
+                      <div className="font-semibold text-slate-900">
+                        {team.leader_name}
+                      </div>
+                      <div className="font-mono text-xs text-slate-500">
+                        {team.leader_registration_number}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600">
+                      <div className="flex flex-wrap gap-1.5">
+                        {team.members.map((m) => (
+                          <span
+                            key={m.id}
+                            className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700"
+                          >
+                            {m.registration_number} ({m.section})
+                          </span>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      {team.email_summary && team.email_summary.total_recipients > 0 ? (
+                        <div className="flex flex-wrap gap-1">
+                          <span className="rounded-full bg-emerald-100 px-2 py-0.5 font-bold text-emerald-800">
+                            {team.email_summary.sent_count} Sent
+                          </span>
+                          {team.email_summary.failed_count > 0 && (
+                            <span className="rounded-full bg-red-100 px-2 py-0.5 font-bold text-red-800">
+                              {team.email_summary.failed_count} Failed
+                            </span>
+                          )}
+                          {team.email_summary.pending_count > 0 && (
+                            <span className="rounded-full bg-amber-100 px-2 py-0.5 font-bold text-amber-800">
+                              {team.email_summary.pending_count} Pending
+                            </span>
+                          )}
+                        </div>
+                      ) : (
+                        <span className="text-slate-400">Not Sent</span>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-500">
+                      {new Date(team.submitted_at).toLocaleDateString()}
+                    </td>
+                    <td className="px-4 py-3 text-right">
+                      <div className="inline-flex items-center gap-2">
+                        <Link
+                          to={`/admin/teams/${team.id}`}
+                          className="btn-secondary py-1.5 px-3 text-xs"
+                        >
+                          <Eye className="h-3.5 w-3.5 text-[#00FFFF]" />
+                          View Team
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setClearTarget(team)}
+                          className="inline-flex items-center gap-1 rounded-xl border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-100 transition cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Clear Team
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
+      {!loading && totalCount > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm">
+          <span className="text-slate-600">
+            Showing page <strong className="text-[#010D47]">{page}</strong> of{' '}
+            <strong className="text-[#010D47]">{totalPages}</strong> ({totalCount} teams)
+          </span>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              disabled={page <= 1}
+              onClick={() => setPage((p) => Math.max(1, p - 1))}
+              className="btn-outline py-1.5 px-3 text-xs disabled:opacity-40"
+            >
+              Previous
+            </button>
+            <button
+              type="button"
+              disabled={page >= totalPages}
+              onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+              className="btn-secondary py-1.5 px-3 text-xs disabled:opacity-40"
+            >
+              Next
+            </button>
+          </div>
+        </div>
+      )}
+      <ConfirmDialog
+        open={Boolean(clearTarget)}
+        title={clearTarget ? `Clear Team ${clearTarget.team_number}?` : 'Clear Team'}
+        message={
+          clearTarget
+            ? `Clearing Team ${clearTarget.team_number} (${clearTarget.group_name}) will remove this active team registration and release its ${clearTarget.team_size} student(s) (${clearTarget.members.map((m) => m.registration_number).join(', ')}) back to Not Registered status so they can form another team. Student records will NOT be deleted.`
+            : ''
+        }
+        confirmText={clearing ? 'Clearing...' : `Yes, Clear ${clearTarget?.team_number || 'Team'}`}
+        onConfirm={handleConfirmClearTeam}
+        onCancel={() => {
+          if (!clearing) setClearTarget(null)
+        }}
+        loading={clearing}
+      />
+    </div>
+  )
+}

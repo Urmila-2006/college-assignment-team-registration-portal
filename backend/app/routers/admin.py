@@ -1,0 +1,544 @@
+from math import ceil
+
+from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Response, UploadFile, status
+from sqlalchemy import case, func
+from sqlalchemy.orm import Session, joinedload
+
+from app.database import get_db
+from app.dependencies import get_current_admin
+from app.models import Admin, EmailLog, Student, Team, TeamMember
+from app.rate_limit import rate_limit
+from app.schemas import (
+    AdminDashboardStats,
+    AdminEmailOverviewResponse,
+    AdminStudentCreateRequest,
+    AdminStudentListItem,
+    BulkEmailRetryResponse,
+    EmailLogItem,
+    SmtpTestRequest,
+    SmtpTestResponse,
+    StudentUploadResponse,
+    TeamClearResponse,
+    TeamEmailRetryResponse,
+    TeamResponse,
+)
+from app.security import hash_secret
+from app.services.email_service import (
+    async_test_smtp_connection,
+    retry_all_failed_emails,
+    send_all_registered_team_emails,
+    send_team_confirmation_emails,
+)
+from app.services.excel_service import (
+    NOT_REGISTERED_REPORT_NAME,
+    REPORT_SPECS,
+    STATUS_REPORT_SPECS,
+    build_all_reports_zip,
+    build_excel_report_bytes,
+    build_group_status_excel_bytes,
+    build_not_registered_students_excel_bytes,
+)
+from app.services.student_import_service import (
+    generate_sample_template_xlsx,
+    import_students_from_file,
+)
+from app.services.team_service import clear_team_registration, serialize_team
+from app.services.validation import (
+    parse_dob_ddmmyyyy,
+    resolve_student_group_code,
+    resolve_student_group_display,
+)
+
+router = APIRouter(prefix="/api/admin", tags=["Admin"])
+
+
+def _serialize_admin_student(student: Student) -> AdminStudentListItem:
+    membership = student.team_membership
+    team_num = membership.team.team_number if membership and membership.team else None
+    group_code = resolve_student_group_code(student.group_name, student.section)
+    group_display = resolve_student_group_display(student.group_name, student.section)
+    return AdminStudentListItem(
+        id=student.id,
+        registration_number=student.registration_number,
+        name=student.name,
+        date_of_birth=student.date_of_birth,
+        is_password_set=student.is_password_set,
+        gender=student.gender,
+        mobile_number=student.mobile_number,
+        email=student.email,
+        cgpa=float(student.cgpa) if student.cgpa is not None else None,
+        section=student.section,
+        group_name=group_code,
+        group_display=group_display,
+        is_registered=membership is not None,
+        team_number=team_num,
+        is_team_leader=membership.is_leader if membership else False,
+        created_at=student.created_at,
+    )
+
+
+@router.get("/stats", response_model=AdminDashboardStats)
+def get_dashboard_stats(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    total_students = db.query(func.count(Student.id)).scalar() or 0
+    team_agg = db.query(
+        func.count(Team.id),
+        func.coalesce(func.sum(case((Team.group_name == "Group A", 1), else_=0)), 0),
+        func.coalesce(func.sum(case((Team.group_name == "Group B", 1), else_=0)), 0),
+        func.coalesce(func.sum(case((Team.team_size == 2, 1), else_=0)), 0),
+        func.coalesce(func.sum(case((Team.team_size == 3, 1), else_=0)), 0),
+        func.coalesce(func.sum(case((Team.team_size == 4, 1), else_=0)), 0),
+    ).one()
+
+    total_teams = int(team_agg[0] or 0)
+    group_a_teams = int(team_agg[1] or 0)
+    group_b_teams = int(team_agg[2] or 0)
+    two_member_teams = int(team_agg[3] or 0)
+    three_member_teams = int(team_agg[4] or 0)
+    four_member_teams = int(team_agg[5] or 0)
+
+    total_registered_students = (
+        db.query(func.count(TeamMember.id)).scalar() or 0
+    )
+    students_not_registered = max(0, total_students - total_registered_students)
+
+    email_agg = db.query(
+        func.coalesce(func.sum(case((EmailLog.status == "SENT", 1), else_=0)), 0),
+        func.coalesce(func.sum(case((EmailLog.status == "FAILED", 1), else_=0)), 0),
+        func.coalesce(func.sum(case((EmailLog.status == "PENDING", 1), else_=0)), 0),
+    ).one()
+
+    return AdminDashboardStats(
+        total_students=total_students,
+        total_teams=total_teams,
+        group_a_teams=group_a_teams,
+        group_b_teams=group_b_teams,
+        two_member_teams=two_member_teams,
+        three_member_teams=three_member_teams,
+        four_member_teams=four_member_teams,
+        students_not_registered=students_not_registered,
+        total_registered_students=total_registered_students,
+        email_sent_count=int(email_agg[0] or 0),
+        email_failed_count=int(email_agg[1] or 0),
+        email_pending_count=int(email_agg[2] or 0),
+    )
+
+
+@router.get(
+    "/students",
+    dependencies=[Depends(rate_limit("admin_student_search", 60, 60))],
+)
+def list_students(
+    search: str | None = Query(default=None),
+    section: str | None = Query(default=None),
+    group_name: str | None = Query(default=None),
+    registration_status: str | None = Query(default=None, alias="status"),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=25, ge=1, le=200),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Student).options(
+        joinedload(Student.team_membership).joinedload(TeamMember.team)
+    )
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            (Student.registration_number.ilike(term))
+            | (Student.name.ilike(term))
+        )
+
+    if section and section.strip():
+        query = query.filter(Student.section == section.strip().upper())
+
+    if group_name and group_name.strip():
+        g = group_name.strip().upper()
+        if g in ("A", "GROUP A"):
+            query = query.filter(
+                (Student.group_name == "A")
+                | (Student.section.in_(("A1", "A2", "A3")))
+            )
+        elif g in ("B", "GROUP B"):
+            query = query.filter(
+                (Student.group_name == "B")
+                | (Student.section.in_(("A4", "A5", "A6")))
+            )
+
+    if registration_status == "registered":
+        query = query.filter(Student.team_membership.has())
+    elif registration_status == "unregistered":
+        query = query.filter(~Student.team_membership.has())
+
+    ordered = query.order_by(Student.registration_number.asc())
+    if page is None:
+        students = ordered.all()
+        return [_serialize_admin_student(s) for s in students]
+
+    total = query.order_by(None).count()
+    total_pages = max(1, ceil(total / page_size))
+    offset = (page - 1) * page_size
+    students = ordered.offset(offset).limit(page_size).all()
+    return {
+        "items": [_serialize_admin_student(s) for s in students],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
+@router.post(
+    "/students",
+    response_model=AdminStudentListItem,
+    status_code=status.HTTP_201_CREATED,
+)
+def add_student(
+    payload: AdminStudentCreateRequest,
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    existing = (
+        db.query(Student)
+        .filter(Student.registration_number == payload.registration_number)
+        .first()
+    )
+    if existing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Student {payload.registration_number} already exists.",
+        )
+
+    dob = parse_dob_ddmmyyyy(payload.date_of_birth)
+    resolved_group = resolve_student_group_code(payload.group_name, payload.section)
+    student = Student(
+        registration_number=payload.registration_number,
+        name=payload.name,
+        date_of_birth=dob,
+        password_hash=hash_secret(payload.date_of_birth),
+        is_password_set=False,
+        gender=payload.gender,
+        mobile_number=payload.mobile_number,
+        email=str(payload.email).lower() if payload.email else None,
+        cgpa=payload.cgpa,
+        section=payload.section,
+        group_name=resolved_group,
+    )
+    db.add(student)
+    db.commit()
+    db.refresh(student)
+    return _serialize_admin_student(student)
+
+
+@router.post(
+    "/students/upload",
+    response_model=StudentUploadResponse,
+    dependencies=[Depends(rate_limit("admin_student_upload", 10, 60))],
+)
+@router.post(
+    "/students/import-excel",
+    response_model=StudentUploadResponse,
+    dependencies=[Depends(rate_limit("admin_student_upload", 10, 60))],
+)
+async def upload_students(
+    file: UploadFile = File(...),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    if not file.filename:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="No file uploaded.",
+        )
+    content = await file.read()
+    try:
+        return import_students_from_file(db, file.filename, content)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+
+
+@router.get("/students/template")
+def download_student_upload_template(
+    _admin: Admin = Depends(get_current_admin),
+):
+    xlsx_bytes = generate_sample_template_xlsx()
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": 'attachment; filename="students_upload_template.xlsx"'
+        },
+    )
+
+
+@router.get(
+    "/teams",
+    dependencies=[Depends(rate_limit("admin_team_list", 60, 60))],
+)
+def list_teams(
+    group_name: str | None = Query(default=None),
+    team_size: int | None = Query(default=None, ge=2, le=4),
+    section: str | None = Query(default=None),
+    search: str | None = Query(default=None),
+    page: int | None = Query(default=None, ge=1),
+    page_size: int = Query(default=20, ge=1, le=200),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    query = db.query(Team).options(
+        joinedload(Team.members),
+        joinedload(Team.terms_acceptance),
+        joinedload(Team.email_logs),
+    )
+
+    if group_name and group_name.strip():
+        query = query.filter(Team.group_name == group_name.strip())
+
+    if team_size is not None:
+        query = query.filter(Team.team_size == team_size)
+
+    if section and section.strip():
+        sec = section.strip().upper()
+        query = query.filter(Team.members.any(TeamMember.section == sec))
+
+    if search and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.filter(
+            (Team.team_number.ilike(term))
+            | (Team.members.any(TeamMember.registration_number.ilike(term)))
+            | (Team.members.any(TeamMember.student_name.ilike(term)))
+        )
+
+    ordered = query.order_by(Team.team_number.asc())
+    if page is None:
+        teams = ordered.all()
+        return [serialize_team(t) for t in teams]
+
+    total = query.order_by(None).count()
+    total_pages = max(1, ceil(total / page_size))
+    offset = (page - 1) * page_size
+    teams = ordered.offset(offset).limit(page_size).all()
+    return {
+        "items": [serialize_team(t) for t in teams],
+        "total": total,
+        "page": page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
+
+
+@router.get("/teams/{team_id}", response_model=TeamResponse)
+def get_team_details(
+    team_id: int,
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    team = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members),
+            joinedload(Team.terms_acceptance),
+            joinedload(Team.email_logs),
+        )
+        .filter(Team.id == team_id)
+        .first()
+    )
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Team not found."
+        )
+    return serialize_team(team)
+
+
+@router.post(
+    "/teams/{team_id}/clear",
+    response_model=TeamClearResponse,
+    dependencies=[Depends(rate_limit("admin_clear_team", 15, 60))],
+)
+def clear_team_endpoint(
+    team_id: int,
+    reason: str | None = Query(default=None),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return clear_team_registration(db, team_id, admin, reason=reason)
+
+
+@router.get("/emails", response_model=AdminEmailOverviewResponse)
+def list_email_logs(
+    delivery_status: str | None = Query(default=None, alias="status"),
+    team_id: int | None = Query(default=None),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    query = db.query(EmailLog).options(joinedload(EmailLog.team))
+    if delivery_status and delivery_status.strip():
+        query = query.filter(EmailLog.status == delivery_status.strip().upper())
+    if team_id is not None:
+        query = query.filter(EmailLog.team_id == team_id)
+
+    logs = query.order_by(EmailLog.updated_at.desc(), EmailLog.id.desc()).all()
+
+    agg = db.query(
+        func.count(EmailLog.id),
+        func.coalesce(func.sum(case((EmailLog.status == "SENT", 1), else_=0)), 0),
+        func.coalesce(func.sum(case((EmailLog.status == "FAILED", 1), else_=0)), 0),
+        func.coalesce(func.sum(case((EmailLog.status == "PENDING", 1), else_=0)), 0),
+    ).one()
+
+    return AdminEmailOverviewResponse(
+        total_emails=int(agg[0] or 0),
+        sent_count=int(agg[1] or 0),
+        failed_count=int(agg[2] or 0),
+        pending_count=int(agg[3] or 0),
+        logs=[
+            EmailLogItem(
+                id=l.id,
+                team_id=l.team_id,
+                team_number=l.team.team_number if l.team else None,
+                team_member_id=l.team_member_id,
+                recipient_name=l.recipient_name,
+                recipient_email=l.recipient_email,
+                subject=l.subject,
+                status=l.status,
+                attempts=l.attempts,
+                error_message=l.error_message,
+                sent_at=l.sent_at,
+                updated_at=l.updated_at,
+            )
+            for l in logs
+        ],
+    )
+
+
+@router.post(
+    "/teams/{team_id}/emails/send",
+    response_model=TeamEmailRetryResponse,
+    dependencies=[Depends(rate_limit("admin_email_send", 10, 60))],
+)
+@router.post(
+    "/teams/{team_id}/emails/retry",
+    response_model=TeamEmailRetryResponse,
+    dependencies=[Depends(rate_limit("admin_email_send", 10, 60))],
+)
+def retry_team_emails(
+    team_id: int,
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        result = send_team_confirmation_emails(db, team_id)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    return TeamEmailRetryResponse(**result)
+
+
+@router.post(
+    "/emails/send-all",
+    response_model=BulkEmailRetryResponse,
+    dependencies=[Depends(rate_limit("admin_email_send", 5, 60))],
+)
+def send_all_team_emails_bulk(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    result = send_all_registered_team_emails(db)
+    return BulkEmailRetryResponse(**result)
+
+
+@router.post(
+    "/emails/retry-failed",
+    response_model=BulkEmailRetryResponse,
+    dependencies=[Depends(rate_limit("admin_email_send", 10, 60))],
+)
+def retry_failed_emails_bulk(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    result = retry_all_failed_emails(db)
+    return BulkEmailRetryResponse(**result)
+
+
+@router.post(
+    "/smtp/test",
+    response_model=SmtpTestResponse,
+    dependencies=[Depends(rate_limit("admin_smtp_test", 10, 60))],
+)
+async def admin_test_smtp(
+    payload: SmtpTestRequest | None = Body(default=None),
+    _admin: Admin = Depends(get_current_admin),
+):
+    recipient = str(payload.recipient_email) if payload and payload.recipient_email else None
+    result = await async_test_smtp_connection(recipient_email=recipient)
+    return SmtpTestResponse(**result)
+
+
+@router.get(
+    "/reports/all/zip",
+    dependencies=[Depends(rate_limit("admin_reports", 20, 60))],
+)
+def download_all_reports_zip(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    zip_bytes = build_all_reports_zip(db)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="College_Team_Reports.zip"'
+        },
+    )
+
+
+@router.get(
+    "/reports/Not_Registered_Students.xlsx",
+    dependencies=[Depends(rate_limit("admin_reports", 20, 60))],
+)
+def download_not_registered_students_report(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    xlsx_bytes = build_not_registered_students_excel_bytes(db)
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{NOT_REGISTERED_REPORT_NAME}"'
+        },
+    )
+
+
+@router.get(
+    "/reports/{report_name}",
+    dependencies=[Depends(rate_limit("admin_reports", 20, 60))],
+)
+def download_single_excel_report(
+    report_name: str,
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    if report_name in REPORT_SPECS:
+        group_name, team_size = REPORT_SPECS[report_name]
+        xlsx_bytes = build_excel_report_bytes(db, group_name, team_size)
+    elif report_name in STATUS_REPORT_SPECS:
+        group_name, status_kind = STATUS_REPORT_SPECS[report_name]
+        xlsx_bytes = build_group_status_excel_bytes(db, group_name, status_kind)
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Unknown report '{report_name}'.",
+        )
+    return Response(
+        content=xlsx_bytes,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="{report_name}"'
+        },
+    )

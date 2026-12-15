@@ -1,0 +1,86 @@
+import logging
+
+from fastapi import APIRouter, Depends, HTTPException, Request, status
+from sqlalchemy.orm import Session
+
+from app.database import get_db
+from app.dependencies import get_current_student
+from app.models import Student
+from app.rate_limit import rate_limit
+from app.schemas import (
+    TeamResponse,
+    TeamSubmitRequest,
+    VerifyMemberRequest,
+    VerifyMemberResponse,
+)
+from app.services.email_service import ensure_team_email_logs
+from app.services.team_service import (
+    get_student_team,
+    serialize_team,
+    submit_team,
+    verify_member_eligibility,
+)
+
+logger = logging.getLogger(__name__)
+router = APIRouter(prefix="/api/teams", tags=["Teams"])
+
+
+@router.post(
+    "/verify-member",
+    response_model=VerifyMemberResponse,
+    dependencies=[Depends(rate_limit("verify_member", 30, 60))],
+)
+def verify_member(
+    payload: VerifyMemberRequest,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    if get_student_team(db, student.id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your team registration is already submitted and locked.",
+        )
+    return verify_member_eligibility(db, student, payload)
+
+
+@router.post(
+    "/submit",
+    response_model=TeamResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("submit_team", 6, 60))],
+)
+def submit_team_registration(
+    payload: TeamSubmitRequest,
+    request: Request,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    if get_student_team(db, student.id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="You are already registered in a submitted team. Registrations cannot be edited.",
+        )
+    client_ip = request.client.host if request.client else None
+    team = submit_team(db, student, payload, client_ip=client_ip)
+    try:
+        # Prepare PENDING email logs; only authorized admins trigger SMTP sending.
+        ensure_team_email_logs(db, team)
+    except Exception:
+        logger.exception("Failed while initializing email logs for team %s", team.id)
+    db.expire_all()
+    refreshed = get_student_team(db, student.id) or team
+    return serialize_team(refreshed)
+
+
+@router.get("/my-team", response_model=TeamResponse)
+def get_my_team(
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    team = get_student_team(db, student.id)
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No submitted team found for your account.",
+        )
+    return serialize_team(team)

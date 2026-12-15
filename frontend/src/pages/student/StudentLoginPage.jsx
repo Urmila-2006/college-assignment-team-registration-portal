@@ -1,0 +1,179 @@
+import { useEffect, useState } from 'react'
+import { Link, useNavigate } from 'react-router-dom'
+import { GraduationCap, Lock, UserCheck, ArrowRight } from 'lucide-react'
+import { useAuth } from '../../context/AuthContext'
+import AlertBanner from '../../components/AlertBanner'
+
+export default function StudentLoginPage() {
+  const { user, loginStudent } = useAuth()
+  const navigate = useNavigate()
+
+  const [registrationNumber, setRegistrationNumber] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    if (user?.role === 'student') {
+      if (user.has_submitted_team) navigate('/status', { replace: true })
+      else navigate('/rules', { replace: true })
+    } else if (user?.role === 'admin') {
+      navigate('/admin/dashboard', { replace: true })
+    }
+  }, [user, navigate])
+
+  const handleSubmit = async (e) => {
+    e.preventDefault()
+    setError('')
+
+    const reg = registrationNumber.trim().toUpperCase()
+    if (!reg || !password) {
+      setError('Please enter both your College Registration Number and Date of Birth.')
+      return
+    }
+
+    setSubmitting(true)
+    try {
+      const loggedUser = await loginStudent(reg, password)
+      if (loggedUser.has_submitted_team) {
+        navigate('/status', { replace: true })
+      } else {
+        navigate('/rules', { replace: true })
+      }
+    } catch (err) {
+      setError(err.message || 'Login failed. Please check your credentials.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  return (
+    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+      <div className="grid grid-cols-1 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl lg:grid-cols-12">
+        {/* Left Hero Panel */}
+        <div className="flex flex-col justify-center gap-8 bg-[#010D47] p-8 text-white lg:col-span-6 lg:p-12">
+          <div>
+            <div className="inline-flex items-center gap-2 rounded-full border border-[#00FFFF]/35 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-[#00FFFF] mb-6">
+              <GraduationCap className="h-4 w-4" />
+              Official College Academic Portal
+            </div>
+            <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl leading-tight text-white">
+              College Team Registration Portal
+            </h1>
+            <p className="mt-4 text-sm sm:text-base text-slate-200 leading-relaxed">
+              Sign in with your pre-registered College Registration Number to
+              form your 2 to 4 member project team, verify teammate records, and
+              receive an official locked team ID.
+            </p>
+          </div>
+
+          <div className="flex items-start gap-3 rounded-2xl border border-[#00FFFF]/25 bg-white/8 p-4">
+            <UserCheck className="h-5 w-5 text-[#00FFFF] shrink-0 mt-0.5" />
+            <div className="text-xs sm:text-sm">
+              <p className="font-bold text-white">First-Time Student Login</p>
+              <p className="text-slate-200 mt-1 leading-relaxed">
+                Use your Registration Number (e.g.{' '}
+                <code className="rounded bg-[#010A38] border border-[#00FFFF]/30 px-1.5 py-0.5 font-mono text-xs text-[#00FFFF]">
+                  2X091A05XX
+                </code>
+                ) and your Date of Birth in{' '}
+                <code className="rounded bg-[#010A38] border border-[#00FFFF]/30 px-1.5 py-0.5 font-mono text-xs text-[#00FFFF]">
+                  DD-MM-YYYY
+                </code>{' '}
+                format (e.g.{' '}
+                <code className="rounded bg-[#010A38] border border-[#00FFFF]/30 px-1.5 py-0.5 font-mono text-xs text-[#00FFFF]">
+                  15-08-2006
+                </code>
+                ).
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Right Login Form */}
+        <div className="p-8 lg:col-span-6 lg:p-12 flex flex-col justify-center bg-white">
+          <div className="mb-6">
+            <h2 className="text-2xl font-extrabold text-[#010D47]">Student Login</h2>
+            <p className="mt-1 text-sm text-slate-500">
+              Enter your college registration number and Date of Birth (DD-MM-YYYY) to continue.
+            </p>
+          </div>
+
+          {error && (
+            <AlertBanner type="error" className="mb-5">
+              {error}
+            </AlertBanner>
+          )}
+
+          <form onSubmit={handleSubmit} autoComplete="off" className="space-y-5">
+            <div>
+              <label
+                htmlFor="reg_no"
+                className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1.5"
+              >
+                User ID (College Registration Number)
+              </label>
+              <input
+                id="reg_no"
+                name="student_registration_number"
+                type="text"
+                autoComplete="off"
+                data-lpignore="true"
+                data-form-type="other"
+                value={registrationNumber}
+                onChange={(e) =>
+                  setRegistrationNumber(e.target.value.toUpperCase())
+                }
+                placeholder="e.g., 2X091A05XX"
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-[#010D47] placeholder:text-slate-400 focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
+              />
+            </div>
+
+            <div>
+              <label
+                htmlFor="password"
+                className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1.5"
+              >
+                Password (Date of Birth in DD-MM-YYYY)
+              </label>
+              <div className="relative">
+                <input
+                  id="password"
+                  name="student_dob_credential"
+                  type="password"
+                  autoComplete="new-password"
+                  data-lpignore="true"
+                  data-form-type="other"
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="DD-MM-YYYY (e.g., 15-08-2006)"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 pr-10 text-sm text-[#010D47] placeholder:text-slate-400 focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
+                />
+                <Lock className="h-4 w-4 text-slate-400 absolute right-3.5 top-3" />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={submitting}
+              className="w-full btn-primary py-3 text-sm"
+            >
+              {submitting ? 'Signing in...' : 'Sign In to Portal'}
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </form>
+
+          <div className="mt-8 border-t border-slate-200 pt-5 flex items-center justify-between text-xs text-slate-500">
+            <span>Are you a faculty or portal administrator?</span>
+            <Link
+              to="/admin/login"
+              className="font-bold text-[#010D47] hover:text-[#FF6600] transition"
+            >
+              Admin Login →
+            </Link>
+          </div>
+        </div>
+      </div>
+    </div>
+  )
+}
