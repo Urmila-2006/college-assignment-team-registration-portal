@@ -103,7 +103,6 @@ export function TeamDraftProvider({ children }) {
             ? String(profile.cgpa)
             : currentLeader.cgpa,
         section: profile.section || currentLeader.section,
-        official_group: profile.group_name || currentLeader.official_group || '',
         verified: true,
         verifyMessage: 'Verified Logged-in Student',
         verifyError: '',

@@ -144,7 +144,6 @@ export function emptyMemberDraft() {
     email: '',
     cgpa: '',
     section: '',
-    official_group: '',
     github_url: '',
     linkedin_url: '',
     verified: false,

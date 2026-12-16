@@ -43,7 +43,8 @@ export default function TeamStatusPage() {
                 Team {team.team_number}
               </h1>
               <p className="text-sm text-slate-200 mt-1">
-                {team.group_name} • {team.team_size} Members • Submitted{' '}
+                {team.team_size} Members • Sections:{' '}
+                {[...new Set((team.members || []).map((m) => m.section))].join(', ')} • Submitted{' '}
                 {new Date(team.submitted_at).toLocaleString()}
               </p>
             </div>

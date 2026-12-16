@@ -2,10 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
 import { api } from '../services/api'
 import {
-  GROUP_A_SECTIONS,
-  GROUP_B_SECTIONS,
   REG_NO_REGEX,
-  getGroupForSection,
   normalizeRegNo,
 } from '../services/validation'
 
@@ -14,7 +11,6 @@ export default function StudentDetailFormCard({
   member,
   allMembers = [],
   errors = {},
-  expectedGroup = '',
   onChange,
 }) {
   const isLeader = index === 0
@@ -24,9 +20,6 @@ export default function StudentDetailFormCard({
     isLeader ? normalizeRegNo(member.registration_number) : ''
   )
 
-  const groupName = getGroupForSection(member.section) || member.official_group || ''
-  const officialGroup = member.official_group || ''
-  const locked = member.lockedFields || {}
   const regNo = normalizeRegNo(member.registration_number)
   const displayVerifyError = member.verifyError || ''
 
@@ -37,7 +30,7 @@ export default function StudentDetailFormCard({
   const otherRegsKey = otherRegs.join('|')
 
   const handleField = (field, value) => {
-    if (field === 'student_name' || field === 'gender') {
+    if (field === 'student_name' || field === 'gender' || field === 'section') {
       return
     }
     const patch = { [field]: value }
@@ -45,13 +38,10 @@ export default function StudentDetailFormCard({
       lastCompletedRegRef.current = ''
       patch.student_name = ''
       patch.gender = ''
+      patch.section = ''
       patch.verified = false
       patch.verifyMessage = ''
       patch.verifyError = ''
-      patch.official_group = ''
-      if (locked.section) {
-        patch.section = ''
-      }
       patch.lockedFields = {}
     }
     onChange(index, patch)
@@ -67,13 +57,13 @@ export default function StudentDetailFormCard({
         onChange(index, {
           student_name: '',
           gender: '',
+          section: '',
           verified: false,
           verifyMessage: '',
           verifyError:
             cleanReg.length >= 4
               ? 'Registration number must be 4–32 alphanumeric characters.'
               : '',
-          official_group: '',
         })
         return
       }
@@ -83,10 +73,10 @@ export default function StudentDetailFormCard({
         onChange(index, {
           student_name: '',
           gender: '',
+          section: '',
           verified: false,
           verifyMessage: '',
           verifyError: 'Duplicate registration numbers are not allowed within the same team.',
-          official_group: '',
         })
         return
       }
@@ -98,7 +88,7 @@ export default function StudentDetailFormCard({
       latestLookupRef.current = cleanReg
       setVerifying(true)
       try {
-        const res = await api.verifyTeamMember(cleanReg, null, expectedGroup || null)
+        const res = await api.verifyTeamMember(cleanReg, null, null)
         if (latestLookupRef.current !== cleanReg) return
         lastCompletedRegRef.current = cleanReg
 
@@ -106,41 +96,37 @@ export default function StudentDetailFormCard({
           onChange(index, {
             student_name: '',
             gender: '',
+            section: '',
             verified: false,
             verifyMessage: '',
             verifyError: res.message,
-            official_group: '',
             lockedFields: {},
           })
         } else {
-          const nextPatch = {
+          onChange(index, {
             registration_number: res.registration_number,
             student_name: res.student_name || '',
             gender: res.preloaded_gender || '',
-            official_group: res.preloaded_group || '',
+            section: res.preloaded_section || '',
             verified: true,
             verifyMessage: res.message,
             verifyError: '',
             lockedFields: {
               student_name: true,
               gender: true,
-              ...(res.preloaded_section ? { section: true } : {}),
+              section: true,
             },
-          }
-          if (res.preloaded_section) {
-            nextPatch.section = res.preloaded_section
-          }
-          onChange(index, nextPatch)
+          })
         }
       } catch (err) {
         if (latestLookupRef.current !== cleanReg) return
         onChange(index, {
           student_name: '',
           gender: '',
+          section: '',
           verified: false,
           verifyMessage: '',
           verifyError: err.message || 'Unable to verify registration number.',
-          official_group: '',
         })
       } finally {
         if (latestLookupRef.current === cleanReg) {
@@ -148,21 +134,21 @@ export default function StudentDetailFormCard({
         }
       }
     },
-    [expectedGroup, index, isLeader, member.verified, member.verifyError, onChange, otherRegsKey] // eslint-disable-line react-hooks/exhaustive-deps
+    [index, isLeader, member.verified, member.verifyError, onChange, otherRegsKey] // eslint-disable-line react-hooks/exhaustive-deps
   )
 
   useEffect(() => {
     if (isLeader) return
     if (!regNo) {
       lastCompletedRegRef.current = ''
-      if (member.student_name || member.gender || member.verified || member.verifyError) {
+      if (member.student_name || member.gender || member.section || member.verified || member.verifyError) {
         onChange(index, {
           student_name: '',
           gender: '',
+          section: '',
           verified: false,
           verifyMessage: '',
           verifyError: '',
-          official_group: '',
           lockedFields: {},
         })
       }
@@ -179,11 +165,11 @@ export default function StudentDetailFormCard({
         onChange(index, {
           student_name: '',
           gender: '',
+          section: '',
           verified: false,
           verifyMessage: '',
           verifyError:
             'Duplicate registration numbers are not allowed within the same team.',
-          official_group: '',
         })
       }
       return
@@ -211,7 +197,7 @@ export default function StudentDetailFormCard({
   const inputClass = (field, disabled = false) =>
     `w-full rounded-lg border px-3 py-2 text-sm transition focus:outline-none focus:ring-2 ${
       disabled
-        ? 'bg-[#F5F7FC] text-slate-600 border-slate-200 cursor-not-allowed'
+        ? 'bg-[#F5F7FC] text-slate-700 border-slate-200 cursor-not-allowed'
         : errors[field] || (field === 'registration_number' && displayVerifyError)
         ? 'border-red-400 bg-red-50/40 focus:ring-red-200'
         : 'border-slate-300 bg-white text-[#010D47] focus:border-[#010D47] focus:ring-[#00FFFF]/30'
@@ -224,18 +210,15 @@ export default function StudentDetailFormCard({
           <span className="flex h-6 w-6 items-center justify-center rounded-full bg-[#010D47] text-xs font-bold text-[#00FFFF]">
             {index + 1}
           </span>
-          <div>
-            <h3 className="text-sm sm:text-base font-bold">
-              Team Member {index + 1}
-            </h3>
-          </div>
+          <h3 className="text-sm sm:text-base font-bold">
+            Team Member {index + 1}
+          </h3>
         </div>
 
         <div className="flex items-center gap-2">
-          {groupName && (
-            <span className="rounded-full px-3 py-0.5 text-xs font-bold bg-blue-100 text-blue-800">
-              {groupName}
-              {member.section ? ` (${member.section})` : ''}
+          {member.section && (
+            <span className="rounded-full px-3 py-0.5 text-xs font-bold bg-[#010D47] text-[#00FFFF]">
+              Section: {member.section}
             </span>
           )}
           {verifying && (
@@ -244,19 +227,13 @@ export default function StudentDetailFormCard({
               Fetching Student...
             </span>
           )}
-          {!verifying && member.verified && (
-            <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-emerald-100 text-emerald-800">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Verified from DB
-            </span>
-          )}
         </div>
       </div>
 
       <div className="p-5 space-y-5">
-        {/* Identity Row: Registration Number -> Auto-fetched Read-Only Name & Gender */}
+        {/* Identity Row: Registration Number -> Auto-filled Student Name, Gender & Section */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-          <div className="md:col-span-4">
+          <div className="md:col-span-3">
             <label
               htmlFor={`reg-no-${index}`}
               className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
@@ -287,12 +264,12 @@ export default function StudentDetailFormCard({
             )}
           </div>
 
-          <div className="md:col-span-5">
+          <div className="md:col-span-4">
             <label
               htmlFor={`student-name-${index}`}
               className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
             >
-              Student Name (Read-Only) *
+              Student Name *
             </label>
             <input
               id={`student-name-${index}`}
@@ -310,13 +287,13 @@ export default function StudentDetailFormCard({
 
           <div className="md:col-span-3">
             <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1.5">
-              Gender (Read-Only) *
+              Gender *
             </label>
             <div className="flex items-center gap-4 pt-1.5">
               {['Male', 'Female'].map((g) => (
                 <label
                   key={g}
-                  className="inline-flex items-center gap-2 text-sm font-medium cursor-not-allowed text-slate-600"
+                  className="inline-flex items-center gap-2 text-sm font-medium cursor-not-allowed text-slate-700"
                 >
                   <input
                     type="radio"
@@ -325,7 +302,7 @@ export default function StudentDetailFormCard({
                     disabled
                     readOnly
                     checked={member.gender === g}
-                    className="h-4 w-4 text-blue-700"
+                    className="h-4 w-4 text-[#010D47]"
                   />
                   {g}
                 </label>
@@ -333,6 +310,27 @@ export default function StudentDetailFormCard({
             </div>
             {errors.gender && (
               <p className="mt-1 text-xs text-red-600">{errors.gender}</p>
+            )}
+          </div>
+
+          <div className="md:col-span-2">
+            <label
+              htmlFor={`student-section-${index}`}
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
+            >
+              Section *
+            </label>
+            <input
+              id={`student-section-${index}`}
+              type="text"
+              value={member.section || ''}
+              readOnly
+              disabled
+              placeholder="A1–A6"
+              className={inputClass('section', true)}
+            />
+            {errors.section && (
+              <p className="mt-1 text-xs text-red-600">{errors.section}</p>
             )}
           </div>
         </div>
@@ -421,103 +419,6 @@ export default function StudentDetailFormCard({
               <p className="mt-1 text-xs text-red-600">{errors.cgpa}</p>
             )}
           </div>
-        </div>
-
-        {/* Section radio buttons */}
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <label className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
-              Section &amp; Group *
-            </label>
-            {groupName && (
-              <span className="text-xs font-semibold text-blue-700">
-                Detected Group: {groupName}
-              </span>
-            )}
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <div
-              className={`rounded-xl border p-3 ${
-                officialGroup === 'Group B'
-                  ? 'border-slate-200 bg-slate-100/70 opacity-55'
-                  : 'border-slate-200 bg-slate-50/70'
-              }`}
-            >
-              <p className="text-xs font-bold text-blue-800 mb-2">
-                Group A {officialGroup === 'Group A' ? '(Assigned Group)' : ''}
-              </p>
-              <div className="flex flex-wrap gap-3">
-                {GROUP_A_SECTIONS.map((sec) => {
-                  const secDisabled =
-                    Boolean(locked.section) || officialGroup === 'Group B'
-                  return (
-                    <label
-                      key={sec}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                        member.section === sec
-                          ? 'border-[#010D47] bg-[#010D47] text-[#00FFFF] shadow-xs'
-                          : 'border-slate-300 bg-white text-slate-700 hover:border-[#010D47]'
-                      } ${secDisabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
-                    >
-                      <input
-                        type="radio"
-                        name={`section-${index}`}
-                        value={sec}
-                        disabled={secDisabled}
-                        checked={member.section === sec}
-                        onChange={(e) => handleField('section', e.target.value)}
-                        className="sr-only"
-                      />
-                      {sec}
-                    </label>
-                  )
-                })}
-              </div>
-            </div>
-
-            <div
-              className={`rounded-xl border p-3 ${
-                officialGroup === 'Group A'
-                  ? 'border-slate-200 bg-slate-100/70 opacity-55'
-                  : 'border-slate-200 bg-slate-50/70'
-              }`}
-            >
-              <p className="text-xs font-bold text-indigo-800 mb-2">
-                Group B {officialGroup === 'Group B' ? '(Assigned Group)' : ''}
-              </p>
-              <div className="flex flex-wrap gap-3">
-                {GROUP_B_SECTIONS.map((sec) => {
-                  const secDisabled =
-                    Boolean(locked.section) || officialGroup === 'Group A'
-                  return (
-                    <label
-                      key={sec}
-                      className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                        member.section === sec
-                          ? 'border-[#010D47] bg-[#010D47] text-[#00FFFF] shadow-xs'
-                          : 'border-slate-300 bg-white text-slate-700 hover:border-[#010D47]'
-                      } ${secDisabled ? 'opacity-70 cursor-not-allowed' : 'cursor-pointer'}`}
-                    >
-                      <input
-                        type="radio"
-                        name={`section-${index}`}
-                        value={sec}
-                        disabled={secDisabled}
-                        checked={member.section === sec}
-                        onChange={(e) => handleField('section', e.target.value)}
-                        className="sr-only"
-                      />
-                      {sec}
-                    </label>
-                  )
-                })}
-              </div>
-            </div>
-          </div>
-          {errors.section && (
-            <p className="mt-1 text-xs text-red-600">{errors.section}</p>
-          )}
         </div>
 
         {/* Profile Links */}

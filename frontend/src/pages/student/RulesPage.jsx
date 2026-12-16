@@ -25,8 +25,8 @@ const TEAM_FORMATION_RULES = [
     text: 'Only one student from each team is permitted to enter the team details. That student will be considered the Team Leader.',
   },
   {
-    title: 'Group Flexibility:',
-    text: 'Students can form teams with any III CSE students, irrespective of their sections/groups.',
+    title: 'Section Flexibility:',
+    text: 'Students can form teams with any III CSE students across all sections (A1 to A6).',
   },
   {
     title: 'No Duplicate Registrations:',

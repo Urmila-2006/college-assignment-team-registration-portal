@@ -57,7 +57,8 @@ export default function SubmissionSuccessPage() {
               {team.team_number}
             </p>
             <p className="mt-2 text-xs font-semibold text-slate-600">
-              {team.group_name} • {team.team_size} Members • Leader:{' '}
+              {team.team_size} Members • Sections:{' '}
+              {[...new Set((team.members || []).map((m) => m.section))].join(', ')} • Leader:{' '}
               {team.leader_name} ({team.leader_registration_number})
             </p>
           </div>

@@ -118,7 +118,7 @@ class TeamMemberInput(BaseModel):
     mobile_number: str = Field(..., min_length=10, max_length=20)
     email: EmailStr
     cgpa: Decimal = Field(..., ge=Decimal("0.00"), le=Decimal("10.00"))
-    section: str = Field(..., min_length=2, max_length=10)
+    section: str | None = Field(default=None, max_length=10)
     github_url: str = Field(..., min_length=10, max_length=500)
     linkedin_url: str = Field(..., min_length=10, max_length=500)
 
@@ -171,7 +171,9 @@ class TeamMemberInput(BaseModel):
 
     @field_validator("section")
     @classmethod
-    def validate_section(cls, v: str) -> str:
+    def validate_section(cls, v: str | None) -> str | None:
+        if v is None or not str(v).strip():
+            return None
         sec = v.strip().upper()
         if sec not in VALID_SECTIONS:
             raise ValueError("Section must be one of A1, A2, A3, A4, A5, A6.")
@@ -466,6 +468,8 @@ class StudentUploadResponse(BaseModel):
     imported_count: int
     updated_count: int
     skipped_count: int
+    duplicate_count: int = 0
+    invalid_count: int = 0
     failed_count: int
     group_a_count: int = 0
     group_b_count: int = 0

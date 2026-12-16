@@ -18,7 +18,7 @@ export default function StudentLoginPage() {
   useEffect(() => {
     if (user?.role === 'student') {
       if (user.has_submitted_team) navigate('/status', { replace: true })
-      else navigate('/rules', { replace: true })
+      else navigate('/register/members', { replace: true })
     } else if (user?.role === 'admin') {
       navigate('/admin/dashboard', { replace: true })
     }
@@ -50,7 +50,7 @@ export default function StudentLoginPage() {
       if (loggedUser.has_submitted_team) {
         navigate('/status', { replace: true })
       } else {
-        navigate('/rules', { replace: true })
+        navigate('/register/members', { replace: true })
       }
     } catch (err) {
       setError(err.message || 'Login failed. Please check your credentials.')

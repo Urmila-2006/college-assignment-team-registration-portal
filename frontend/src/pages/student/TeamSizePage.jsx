@@ -8,7 +8,7 @@ import { TeamSizeSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
 
 export default function TeamSizePage() {
-  const { rulesAccepted, teamSize, setTeamSize, members, applyLeaderProfile } = useTeamDraft()
+  const { teamSize, setTeamSize, members, applyLeaderProfile } = useTeamDraft()
   const navigate = useNavigate()
   const [loadingProfile, setLoadingProfile] = useState(true)
   const [error, setError] = useState('')
@@ -21,10 +21,6 @@ export default function TeamSizePage() {
         if (!active) return
         if (profile.has_submitted_team) {
           navigate('/status', { replace: true })
-          return
-        }
-        if (!rulesAccepted) {
-          navigate('/rules', { replace: true })
           return
         }
         applyLeaderProfile(profile)
@@ -116,6 +112,7 @@ export default function TeamSizePage() {
                 {idx === 0 ? (
                   <p className="mt-1.5 text-xs text-[#010D47] font-medium">
                     {m.student_name} ({m.registration_number})
+                    {m.section ? ` • Section ${m.section}` : ''}
                   </p>
                 ) : (
                   <p className="mt-1.5 text-xs text-slate-500">

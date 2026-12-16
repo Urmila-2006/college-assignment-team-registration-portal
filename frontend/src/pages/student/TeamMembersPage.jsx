@@ -12,7 +12,6 @@ import { TeamMembersSkeleton } from '../../components/Skeletons'
 
 export default function TeamMembersPage() {
   const {
-    rulesAccepted,
     termsAccepted,
     setTermsAccepted,
     teamSize,
@@ -38,10 +37,6 @@ export default function TeamMembersPage() {
           navigate('/status', { replace: true })
           return
         }
-        if (!rulesAccepted) {
-          navigate('/rules', { replace: true })
-          return
-        }
         applyLeaderProfile(profile)
       })
       .finally(() => {
@@ -50,7 +45,7 @@ export default function TeamMembersPage() {
     return () => {
       active = false
     }
-  }, [applyLeaderProfile, navigate, rulesAccepted])
+  }, [applyLeaderProfile, navigate])
 
   const activeMembers = members.slice(0, teamSize)
 
@@ -99,7 +94,7 @@ export default function TeamMembersPage() {
                 Team Member Registration
               </h1>
               <p className="text-xs text-slate-500">
-                Students can form teams with any III CSE members across sections/groups, including at least 1 Male &amp; 1 Female.
+                Enter valid III CSE registration numbers to auto-fill student details across sections A1–A6, including at least 1 Male &amp; 1 Female member.
               </p>
             </div>
           </div>
@@ -147,7 +142,6 @@ export default function TeamMembersPage() {
               member={member}
               allMembers={activeMembers}
               errors={memberErrors[idx] || {}}
-              expectedGroup=""
               onChange={updateMember}
             />
           ))}

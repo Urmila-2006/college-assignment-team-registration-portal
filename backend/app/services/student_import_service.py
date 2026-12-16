@@ -10,6 +10,8 @@ import xml.etree.ElementTree as ET
 
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles.colors import COLOR_INDEX
+from sqlalchemy import func
+from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
@@ -226,7 +228,15 @@ def _extract_rows_from_csv(file_bytes: bytes) -> list[ParsedRowRecord]:
 
 def _extract_rows_from_xlsx(file_bytes: bytes) -> list[ParsedRowRecord]:
     wb = load_workbook(filename=BytesIO(file_bytes), data_only=True)
-    ws = wb.active
+    # Prefer the official "All Students" worksheet when present
+    if "All Students" in wb.sheetnames:
+        ws = wb["All Students"]
+    else:
+        matched_sheet = next(
+            (name for name in wb.sheetnames if name.strip().lower() == "all students"),
+            None,
+        )
+        ws = wb[matched_sheet] if matched_sheet else wb.active
     theme_colors = _extract_theme_colors(wb)
 
     header_row_idx: int | None = None
@@ -287,7 +297,11 @@ def _normalize_group_value(raw_group: object) -> str | None:
 
 
 def import_students_from_file(
-    db: Session, filename: str, file_bytes: bytes
+    db: Session,
+    filename: str,
+    file_bytes: bytes,
+    *,
+    dry_run: bool = False,
 ) -> StudentUploadResponse:
     lower_name = filename.lower()
     if lower_name.endswith(".csv"):
@@ -318,9 +332,12 @@ def import_students_from_file(
     imported_count = 0
     updated_count = 0
     skipped_count = 0
+    duplicate_count = 0
+    invalid_count = 0
     group_a_count = 0
     group_b_count = 0
     errors: list[StudentUploadRowError] = []
+    upsert_rows: list[dict[str, object]] = []
 
     for record in parsed_rows:
         row_idx = record.row_number
@@ -335,6 +352,7 @@ def import_students_from_file(
                 raise ValueError("Invalid registration number format.")
 
             if reg_no in seen_in_file:
+                duplicate_count += 1
                 skipped_count += 1
                 continue
 
@@ -370,7 +388,7 @@ def import_students_from_file(
             if mobile_raw:
                 cleaned_mobile = re.sub(r"[\s\-]", "", mobile_raw)
                 if not MOBILE_REGEX.match(cleaned_mobile):
-                    raise ValueError("Mobile number must be 10 digits.")
+                    raise ValueError("Mobile number must be a valid 10-digit Indian number.")
                 mobile_number = cleaned_mobile
 
             email_raw = str(row.get("email") or "").strip().lower() or None
@@ -391,61 +409,60 @@ def import_students_from_file(
 
             existing = existing_students.get(reg_no)
             if existing is not None:
-                changed = False
-
-                if existing.name != name:
-                    existing.name = name
-                    changed = True
-
-                if existing.date_of_birth != dob:
-                    existing.date_of_birth = dob
-                    if not existing.is_password_set:
-                        existing.password_hash = hash_secret(dob_str)
-                    changed = True
-
-                if gender is not None and existing.gender != gender:
-                    existing.gender = gender
-                    changed = True
-
-                if group_code is not None and existing.group_name != group_code:
-                    existing.group_name = group_code
-                    changed = True
-
-                if section is not None and existing.section != section:
-                    existing.section = section
-                    changed = True
-                if mobile_number is not None and existing.mobile_number != mobile_number:
-                    existing.mobile_number = mobile_number
-                    changed = True
-                if email_raw is not None and existing.email != email_raw:
-                    existing.email = email_raw
-                    changed = True
-                if cgpa is not None and existing.cgpa != cgpa:
-                    existing.cgpa = cgpa
-                    changed = True
-
-                if changed:
-                    updated_count += 1
-                else:
-                    skipped_count += 1
-            else:
-                student = Student(
-                    registration_number=reg_no,
-                    name=name,
-                    date_of_birth=dob,
-                    password_hash=hash_secret(dob_str),
-                    is_password_set=False,
-                    gender=gender,
-                    mobile_number=mobile_number,
-                    email=email_raw,
-                    cgpa=cgpa,
-                    section=section,
-                    group_name=group_code,
+                changed = (
+                    existing.name != name
+                    or existing.date_of_birth != dob
+                    or (gender is not None and existing.gender != gender)
+                    or (group_code is not None and existing.group_name != group_code)
+                    or (section is not None and existing.section != section)
+                    or (mobile_number is not None and existing.mobile_number != mobile_number)
+                    or (email_raw is not None and existing.email != email_raw)
+                    or (cgpa is not None and existing.cgpa != cgpa)
                 )
-                db.add(student)
-                existing_students[reg_no] = student
+                if not changed:
+                    skipped_count += 1
+                    continue
+
+                next_pwd_hash = (
+                    hash_secret(dob_str)
+                    if (existing.date_of_birth != dob and not existing.is_password_set)
+                    else existing.password_hash
+                )
+                upsert_rows.append(
+                    {
+                        "registration_number": reg_no,
+                        "name": name,
+                        "date_of_birth": dob,
+                        "password_hash": next_pwd_hash,
+                        "is_password_set": existing.is_password_set,
+                        "gender": gender if gender is not None else existing.gender,
+                        "mobile_number": mobile_number if mobile_number is not None else existing.mobile_number,
+                        "email": email_raw if email_raw is not None else existing.email,
+                        "cgpa": cgpa if cgpa is not None else existing.cgpa,
+                        "section": section if section is not None else existing.section,
+                        "group_name": group_code if group_code is not None else existing.group_name,
+                    }
+                )
+                updated_count += 1
+            else:
+                upsert_rows.append(
+                    {
+                        "registration_number": reg_no,
+                        "name": name,
+                        "date_of_birth": dob,
+                        "password_hash": hash_secret(dob_str),
+                        "is_password_set": False,
+                        "gender": gender,
+                        "mobile_number": mobile_number,
+                        "email": email_raw,
+                        "cgpa": cgpa,
+                        "section": section,
+                        "group_name": group_code,
+                    }
+                )
                 imported_count += 1
         except Exception as exc:
+            invalid_count += 1
             errors.append(
                 StudentUploadRowError(
                     row_number=row_idx,
@@ -454,7 +471,37 @@ def import_students_from_file(
                 )
             )
 
-    if imported_count > 0 or updated_count > 0:
+    if not dry_run and upsert_rows:
+        dialect_name = db.bind.dialect.name if db.bind is not None else ""
+        if dialect_name == "postgresql":
+            chunk_size = 250
+            for start in range(0, len(upsert_rows), chunk_size):
+                batch = upsert_rows[start : start + chunk_size]
+                stmt = pg_insert(Student).values(batch)
+                stmt = stmt.on_conflict_do_update(
+                    index_elements=[Student.registration_number],
+                    set_={
+                        "name": stmt.excluded.name,
+                        "date_of_birth": stmt.excluded.date_of_birth,
+                        "password_hash": stmt.excluded.password_hash,
+                        "gender": stmt.excluded.gender,
+                        "mobile_number": stmt.excluded.mobile_number,
+                        "email": stmt.excluded.email,
+                        "cgpa": stmt.excluded.cgpa,
+                        "section": stmt.excluded.section,
+                        "group_name": stmt.excluded.group_name,
+                        "updated_at": func.now(),
+                    },
+                )
+                db.execute(stmt)
+        else:
+            for item in upsert_rows:
+                existing = existing_students.get(str(item["registration_number"]))
+                if existing is not None:
+                    for key, val in item.items():
+                        setattr(existing, key, val)
+                else:
+                    db.add(Student(**item))
         db.commit()
 
     return StudentUploadResponse(
@@ -462,6 +509,8 @@ def import_students_from_file(
         imported_count=imported_count,
         updated_count=updated_count,
         skipped_count=skipped_count,
+        duplicate_count=duplicate_count,
+        invalid_count=invalid_count,
         failed_count=len(errors),
         group_a_count=group_a_count,
         group_b_count=group_b_count,

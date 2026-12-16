@@ -35,6 +35,7 @@ serviceAccountKey*.json
 *.sqlite3
 backend/data/*.xlsx
 backend/data/*.csv
+backend/backups/
 
 # Node / React / Vite
 node_modules/

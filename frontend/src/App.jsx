@@ -66,6 +66,10 @@ export default function App() {
                 }
               />
               <Route
+                path="/register"
+                element={<Navigate to="/register/members" replace />}
+              />
+              <Route
                 path="/register/team-size"
                 element={
                   <StudentRoute requireNoTeam>

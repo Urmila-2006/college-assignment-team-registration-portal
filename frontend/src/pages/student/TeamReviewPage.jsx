@@ -12,7 +12,6 @@ import { useTeamDraft } from '../../context/TeamDraftContext'
 import {
   TERMS_VERSION,
   buildTermsConfirmationText,
-  getGroupForSection,
   normalizeName,
   normalizeRegNo,
   validateTeamDraft,
@@ -52,14 +51,7 @@ export default function TeamReviewPage() {
   }
 
   const leader = activeMembers[0]
-  const uniqueGroups = [
-    ...new Set(activeMembers.map((m) => getGroupForSection(m.section)).filter(Boolean)),
-  ]
-  const groupName =
-    uniqueGroups.length > 1
-      ? `${getGroupForSection(leader.section)} (Mixed: ${uniqueGroups.join(' & ')})`
-      : getGroupForSection(leader.section)
-  const sectionsSummary = [...new Set(activeMembers.map((m) => m.section))].join(', ')
+  const sectionsSummary = [...new Set(activeMembers.map((m) => m.section).filter(Boolean))].join(', ')
 
   const handleFinalSubmit = async () => {
     if (!hasValidTermsAcceptance) {
@@ -134,7 +126,7 @@ export default function TeamReviewPage() {
           )}
 
           {/* Summary KPI Strip */}
-          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="mt-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
             <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4">
               <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
                 Team Size
@@ -145,17 +137,9 @@ export default function TeamReviewPage() {
             </div>
             <div className="rounded-2xl border border-[#010D47]/20 bg-[#010D47] p-4 text-white">
               <p className="text-xs font-semibold uppercase tracking-wide text-[#00FFFF]">
-                Group Name
+                Sections
               </p>
               <p className="mt-1 text-lg font-extrabold text-white">
-                {groupName}
-              </p>
-            </div>
-            <div className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-4">
-              <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                Section(s)
-              </p>
-              <p className="mt-1 text-lg font-extrabold text-[#010D47]">
                 {sectionsSummary}
               </p>
             </div>
@@ -194,7 +178,7 @@ export default function TeamReviewPage() {
                       </span>
                     </div>
                     <span className="rounded-full bg-slate-100 px-3 py-0.5 text-xs font-bold text-[#010D47]">
-                      {m.registration_number} • {m.section} ({getGroupForSection(m.section)})
+                      {m.registration_number} • Section: {m.section}
                     </span>
                   </div>
 

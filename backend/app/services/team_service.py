@@ -218,7 +218,8 @@ def submit_team(
                 detail=detail_msg,
             )
 
-        # Always resolve authoritative student identity (name & gender) from DB records
+        # Always resolve authoritative student identity (name, gender & section) from DB records
+        resolved_sections: dict[str, str] = {}
         for idx, member in enumerate(req.members, start=1):
             db_student = students_by_reg[member.registration_number]
             if db_student.gender not in VALID_GENDERS:
@@ -228,7 +229,7 @@ def submit_team(
                         f"Member {idx} ({member.registration_number}) is missing an official gender in college records."
                     ),
                 )
-            if db_student.section and db_student.section != member.section:
+            if db_student.section and member.section and db_student.section != member.section:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
@@ -236,18 +237,28 @@ def submit_team(
                         f"(expected {db_student.section})."
                     ),
                 )
-            official_group = resolve_student_group_display(
-                db_student.group_name, db_student.section
-            )
-            chosen_group = get_group_for_section(member.section)
-            if official_group and official_group != chosen_group:
+            effective_section = db_student.section or member.section
+            if not effective_section:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
-                        f"Member {idx} ({member.registration_number}) belongs to {official_group} in college records "
-                        f"and cannot select Section {member.section} ({chosen_group})."
+                        f"Member {idx} ({member.registration_number}) is missing a section (A1-A6)."
                     ),
                 )
+            if not db_student.section:
+                official_group = resolve_student_group_display(
+                    db_student.group_name, db_student.section
+                )
+                chosen_group = get_group_for_section(effective_section)
+                if official_group and official_group != chosen_group:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=(
+                            f"Member {idx} ({member.registration_number}) belongs to {official_group} in college records "
+                            f"and cannot select Section {effective_section}."
+                        ),
+                    )
+            resolved_sections[member.registration_number] = effective_section
 
         db_genders = {students_by_reg[r].gender for r in reg_numbers}
         if "Male" not in db_genders or "Female" not in db_genders:
@@ -307,7 +318,7 @@ def submit_team(
                     detail=f"LinkedIn profile URL is already registered to another student: {taken}",
                 )
 
-        group_name = get_group_for_section(req.members[0].section)
+        group_name = get_group_for_section(resolved_sections[req.members[0].registration_number])
         prefix = GROUP_PREFIXES[group_name]
 
         # Atomic counter lock inside the same DB transaction
@@ -349,6 +360,7 @@ def submit_team(
 
         for order, member in enumerate(req.members, start=1):
             db_student = students_by_reg[member.registration_number]
+            member_section = resolved_sections[member.registration_number]
             db.add(
                 TeamMember(
                     team_id=team.id,
@@ -361,8 +373,8 @@ def submit_team(
                     mobile_number=member.mobile_number,
                     email=member.email,
                     cgpa=member.cgpa,
-                    section=member.section,
-                    group_name=get_group_for_section(member.section),
+                    section=member_section,
+                    group_name=get_group_for_section(member_section),
                     github_url=member.github_url,
                     linkedin_url=member.linkedin_url,
                 )
