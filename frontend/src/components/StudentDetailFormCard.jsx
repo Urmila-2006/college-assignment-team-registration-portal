@@ -215,19 +215,14 @@ export default function StudentDetailFormCard({
           </h3>
         </div>
 
-        <div className="flex items-center gap-2">
-          {member.section && (
-            <span className="rounded-full px-3 py-0.5 text-xs font-bold bg-[#010D47] text-[#00FFFF]">
-              Section: {member.section}
-            </span>
-          )}
-          {verifying && (
+        {verifying && (
+          <div className="flex items-center gap-2">
             <span className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold bg-amber-100 text-amber-800">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               Fetching Student...
             </span>
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       <div className="p-5 space-y-5">

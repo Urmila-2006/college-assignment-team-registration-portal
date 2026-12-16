@@ -43,6 +43,9 @@ class Student(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    batch_number: Mapped[str] = mapped_column(
+        String(20), unique=True, nullable=False, index=True
+    )
     registration_number: Mapped[str] = mapped_column(
         String(32), unique=True, nullable=False, index=True
     )
@@ -325,4 +328,28 @@ class TeamClearAuditLog(Base):
     reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     cleared_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+
+
+class ServerControlAuditLog(Base):
+    __tablename__ = "server_control_audit_logs"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('START', 'STOP', 'STATUS_CHECK')",
+            name="ck_server_control_action",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    admin_id: Mapped[int | None] = mapped_column(
+        Integer, ForeignKey("admins.id", ondelete="SET NULL"), nullable=True
+    )
+    admin_username: Mapped[str] = mapped_column(String(80), nullable=False)
+    action: Mapped[str] = mapped_column(String(20), nullable=False, index=True)
+    status: Mapped[str] = mapped_column(String(30), nullable=False)
+    deployment_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    service_id: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    details: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )

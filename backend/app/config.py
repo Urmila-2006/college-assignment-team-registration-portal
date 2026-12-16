@@ -77,6 +77,15 @@ class Settings(BaseSettings):
     SMTP_USE_SSL: bool = False
     SMTP_TIMEOUT_SECONDS: int = 15
 
+    # Railway Server Management (keep credentials strictly in backend env vars)
+    RAILWAY_API_TOKEN: str = ""
+    RAILWAY_PROJECT_ID: str = ""
+    RAILWAY_ENVIRONMENT_ID: str = ""
+    RAILWAY_SERVICE_ID: str = ""
+    RAILWAY_POSTGRES_SERVICE_ID: str = ""
+    SERVER_CONTROLLER_URL: str = ""
+    SERVER_CONTROLLER_SECRET: str = ""
+
     def _raw_database_url(self) -> str:
         raw = self.DATABASE_URL.strip()
         if raw:

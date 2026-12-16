@@ -1,59 +1,75 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import {
-  AlertTriangle,
-  ArrowRight,
-  Award,
-  BookOpen,
-  BookOpenCheck,
-  Target,
-} from 'lucide-react'
+import { ArrowRight, BookOpen, BookOpenCheck } from 'lucide-react'
 import { useTeamDraft } from '../../context/TeamDraftContext'
 import StepProgress from '../../components/StepProgress'
 
-const TEAM_FORMATION_RULES = [
+const COLUMN_ONE_RULES = [
   {
-    title: 'Team Size:',
-    text: 'Each team must consist of 2, 3, or 4 members.',
+    num: 1,
+    title: 'Team Size',
+    text: 'Each team must have 2, 3, or 4 members.',
   },
   {
-    title: 'Gender Composition:',
-    text: 'Every team must include at least one boy and one girl. Teams consisting entirely of boys or entirely of girls are strictly not allowed.',
+    num: 2,
+    title: 'Gender Composition',
+    text: 'Every team must include at least one Male and one Female student.',
   },
   {
-    title: 'Team Leader:',
-    text: 'Only one student from each team is permitted to enter the team details. That student will be considered the Team Leader.',
+    num: 3,
+    title: 'Team Leader',
+    text: 'Only one student per team can submit the registration and will be considered the Team Leader.',
+  },
+]
+
+const COLUMN_TWO_RULES = [
+  {
+    num: 4,
+    title: 'Group Flexibility',
+    text: 'Students can form teams with any III CSE students across sections A1 to A6.',
   },
   {
-    title: 'Section Flexibility:',
-    text: 'Students can form teams with any III CSE students across all sections (A1 to A6).',
+    num: 5,
+    title: 'No Duplicate Registrations',
+    text: 'Each student can register in only one team.',
   },
   {
-    title: 'No Duplicate Registrations:',
-    text: 'A student can register in only one team. Registering in multiple teams is strictly prohibited.',
-  },
-  {
-    title: 'No Changes After Registration:',
-    text: 'Once a team is registered, no changes in team members or team composition will be permitted.',
+    num: 6,
+    title: 'No Changes After Registration',
+    text: 'Team members and team composition cannot be changed after registration.',
   },
 ]
 
 const EXPECTED_OUTCOMES = [
   {
-    sizeLabel: 'Team of 2 Members',
-    outcome: 'Design and develop an application and deploy it successfully.',
+    title: 'Team of 2 Members',
+    text: 'Design, develop, and successfully deploy an application.',
   },
   {
-    sizeLabel: 'Team of 3 Members',
-    outcome:
-      'Design, develop, and deploy an application, and also work towards obtaining a patent, and Must Transform to Industry Ready product.',
+    title: 'Team of 3 Members',
+    text: 'Design, develop, deploy an application, and work towards obtaining a patent.',
   },
   {
-    sizeLabel: 'Team of 4 Members',
-    outcome:
-      'Design, develop, and deploy an application, and prepare a research publication paper.',
+    title: 'Team of 4 Members',
+    text: 'Design, develop, deploy an application, and prepare a research publication paper.',
   },
 ]
+
+function RuleCard({ num, title, text }) {
+  return (
+    <div className="flex items-start gap-3 rounded-xl border border-slate-200 bg-[#F5F7FC] p-3.5">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#010D47] text-xs font-bold text-[#00FFFF]">
+        {num}
+      </span>
+      <div className="min-w-0">
+        <p className="text-sm font-bold text-[#010D47] leading-snug">{title}</p>
+        <p className="mt-0.5 text-xs sm:text-sm text-slate-700 leading-relaxed">
+          {text}
+        </p>
+      </div>
+    </div>
+  )
+}
 
 export default function RulesPage() {
   const { rulesAccepted, setRulesAccepted } = useTeamDraft()
@@ -72,119 +88,96 @@ export default function RulesPage() {
   }
 
   return (
-    <div className="mx-auto max-w-4xl px-4 py-8 sm:px-6">
+    <div className="mx-auto max-w-5xl px-4 py-6 sm:px-6">
       <StepProgress current="rules" />
 
       <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
-        <div className="bg-[#010D47] px-6 py-6 text-white sm:px-8 border-b border-[#00FFFF]/25">
+        <div className="bg-[#010D47] px-6 py-4 text-white sm:px-7 border-b border-[#00FFFF]/25">
           <div className="flex items-center gap-3">
-            <BookOpenCheck className="h-7 w-7 text-[#00FFFF] shrink-0" />
+            <BookOpenCheck className="h-6 w-6 text-[#00FFFF] shrink-0" />
             <div>
-              <h1 className="text-xl sm:text-2xl font-bold text-white">
-                Important Instructions for Assignment Team Formation
+              <h1 className="text-lg sm:text-xl font-bold text-white">
+                Rules &amp; Regulations
               </h1>
-              <p className="text-sm text-slate-200 mt-1">
-                All III CSE students are instructed to follow the below guidelines while forming their assignment teams.
+              <p className="text-xs sm:text-sm text-slate-200">
+                III CSE Assignment Team Formation Guidelines
               </p>
             </div>
           </div>
         </div>
 
-        <div className="p-6 sm:p-8 space-y-6">
-          {/* 1. Rules & Guidelines */}
-          <ol className="space-y-3">
-            {TEAM_FORMATION_RULES.map((rule, index) => (
-              <li
-                key={rule.title}
-                className="flex items-start gap-3.5 rounded-xl border border-slate-200 bg-[#F5F7FC] p-4"
-              >
-                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[#010D47] text-xs font-bold text-[#00FFFF]">
-                  {index + 1}
-                </span>
-                <p className="text-sm sm:text-base text-[#010D47] leading-relaxed">
-                  <strong className="font-bold">{rule.title}</strong>{' '}
-                  <span className="font-medium text-slate-700">{rule.text}</span>
-                </p>
-              </li>
-            ))}
-          </ol>
-
-          {/* 2. Important Note - Expected Outcomes Based on Team Size */}
-          <section className="rounded-2xl border-2 border-[#010D47]/20 bg-[#F5F7FC] p-5 sm:p-6 space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#010D47] text-[#00FFFF]">
-                <Target className="h-5 w-5" />
-              </div>
-              <h2 className="text-base sm:text-lg font-bold text-[#010D47]">
-                Important Note – Expected Outcomes Based on Team Size
-              </h2>
-            </div>
-
-            <ul className="space-y-3">
-              {EXPECTED_OUTCOMES.map((item) => (
-                <li
-                  key={item.sizeLabel}
-                  className="rounded-xl border border-slate-200 bg-white p-4 text-sm text-[#010D47] leading-relaxed shadow-2xs"
-                >
-                  <span className="inline-block rounded-md bg-[#010D47] px-2.5 py-0.5 text-xs font-bold text-[#00FFFF] mr-2">
-                    {item.sizeLabel}
-                  </span>
-                  <span className="font-medium text-slate-700">
-                    {item.outcome}
-                  </span>
-                </li>
+        <div className="p-5 sm:p-6 space-y-5">
+          {/* Two-Column Rules Grid: Col 1 (1-3), Col 2 (4-6) */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <div className="space-y-3">
+              {COLUMN_ONE_RULES.map((rule) => (
+                <RuleCard key={rule.num} {...rule} />
               ))}
-            </ul>
-          </section>
-
-          {/* 3. Additional Opportunity */}
-          <section className="flex items-start gap-3.5 rounded-2xl border border-cyan-300/70 bg-cyan-50/70 p-5 text-[#010D47]">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[#010D47] text-[#00FFFF]">
-              <BookOpen className="h-5 w-5" />
             </div>
+            <div className="space-y-3">
+              {COLUMN_TWO_RULES.map((rule) => (
+                <RuleCard key={rule.num} {...rule} />
+              ))}
+            </div>
+          </div>
+
+          {/* Expected Outcomes: Three Equal-Width Cards */}
+          <div>
+            <p className="text-xs font-bold uppercase tracking-wide text-[#010D47] mb-2.5">
+              Expected Outcomes
+            </p>
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+              {EXPECTED_OUTCOMES.map((item) => (
+                <div
+                  key={item.title}
+                  className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3.5"
+                >
+                  <p className="text-xs font-bold text-[#010D47] mb-1">
+                    {item.title}
+                  </p>
+                  <p className="text-xs sm:text-sm text-slate-700 leading-relaxed">
+                    {item.text}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          {/* Additional Opportunity */}
+          <div className="flex items-start gap-3 rounded-xl border border-cyan-300/70 bg-cyan-50/70 px-4 py-3 text-xs sm:text-sm text-[#010D47]">
+            <BookOpen className="h-4 w-4 text-[#010D47] shrink-0 mt-0.5" />
             <div>
-              <h2 className="text-sm sm:text-base font-bold text-[#010D47]">
-                Additional Opportunity
-              </h2>
-              <p className="mt-1 text-sm text-slate-700 leading-relaxed">
-                All teams may also publish a <strong className="text-[#010D47]">Book Chapter</strong>, depending entirely on their mentor&apos;s guidance and approval.
-              </p>
+              <span className="font-bold">Additional Opportunity: </span>
+              <span className="text-slate-700">
+                All teams may also publish a <strong className="text-[#010D47]">Book Chapter</strong>, depending on their mentor&apos;s guidance and approval.
+              </span>
             </div>
-          </section>
+          </div>
 
-          {/* 4. Final Advisory */}
-          <section className="flex items-start gap-3 rounded-2xl border border-[#FF6600]/35 bg-[#FF6600]/8 p-5 text-sm text-[#010D47]">
-            <AlertTriangle className="h-5 w-5 text-[#FF6600] shrink-0 mt-0.5" />
-            <div>
-              <p className="font-bold text-[#010D47] flex items-center gap-1.5">
-                <Award className="h-4 w-4 text-[#FF6600]" />
-                Final Advisory
-              </p>
-              <p className="mt-1 text-slate-800 leading-relaxed">
-                &ldquo;All students are advised to form their teams carefully, discuss with their respective members and mentors, and register only after finalizing their team. Strictly adhere to the above guidelines.&rdquo;
-              </p>
-            </div>
-          </section>
+          {/* Final Advisory Footer Note */}
+          <p className="rounded-xl border border-[#FF6600]/30 bg-[#FF6600]/8 px-4 py-2.5 text-xs sm:text-sm font-medium text-[#010D47]">
+            Form your teams carefully, consult your members and mentors, and register only after finalizing your team.
+          </p>
 
-          <label className="flex items-start gap-3 rounded-xl border border-[#010D47]/20 bg-[#F5F7FC] p-4 cursor-pointer select-none">
-            <input
-              id="rules-accept-checkbox"
-              type="checkbox"
-              checked={accepted}
-              onChange={(e) => handleToggle(e.target.checked)}
-              className="mt-0.5 h-5 w-5 rounded border-slate-300 text-[#FF6600] focus:ring-[#FF6600] cursor-pointer shrink-0"
-            />
-            <span className="text-sm font-medium text-[#010D47] leading-relaxed">
-              I have carefully read and understood all the rules and regulations. I agree to follow them.
-            </span>
-          </label>
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-t border-slate-200 pt-4">
+            <label className="flex items-center gap-2.5 cursor-pointer select-none">
+              <input
+                id="rules-accept-checkbox"
+                type="checkbox"
+                checked={accepted}
+                onChange={(e) => handleToggle(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-[#FF6600] focus:ring-[#FF6600] cursor-pointer shrink-0"
+              />
+              <span className="text-xs sm:text-sm font-medium text-[#010D47]">
+                I have carefully read and understood all the rules and regulations. I agree to follow them.
+              </span>
+            </label>
 
-          <div className="flex justify-end pt-2">
             <button
               type="button"
               disabled={!accepted}
               onClick={handleContinue}
-              className="btn-primary py-3 px-6 disabled:opacity-50 disabled:cursor-not-allowed"
+              className="btn-primary py-2.5 px-6 shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               Next
               <ArrowRight className="h-4 w-4" />

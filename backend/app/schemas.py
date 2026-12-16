@@ -440,6 +440,7 @@ class AdminStudentCreateRequest(BaseModel):
 
 class AdminStudentListItem(BaseModel):
     id: int
+    batch_number: str
     registration_number: str
     name: str
     date_of_birth: date

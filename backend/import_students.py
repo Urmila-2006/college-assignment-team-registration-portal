@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import sys
 
+from sqlalchemy import text
 from app.database import SessionLocal, verify_database_connection
 from app.models import Student, Team, TeamCounter, TeamMember, TermsAcceptance
 from app.seed import ensure_seed_data
@@ -28,72 +29,31 @@ def create_database_backup(backup_dir: Path = DEFAULT_BACKUP_DIR) -> Path:
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
     backup_file = backup_dir / f"db_backup_{timestamp}.json"
 
+    def _dump_rows(db, table_name: str, order_col: str = "id") -> list[dict]:
+        rows = db.execute(
+            text(f"SELECT * FROM {table_name} ORDER BY {order_col} ASC")
+        ).mappings()
+        out = []
+        for r in rows:
+            item = {}
+            for k, v in r.items():
+                if hasattr(v, "isoformat"):
+                    item[k] = v.isoformat()
+                elif v is not None and not isinstance(v, (str, int, float, bool)):
+                    item[k] = str(v)
+                else:
+                    item[k] = v
+            out.append(item)
+        return out
+
     with SessionLocal() as db:
         payload = {
             "created_at_utc": datetime.now(timezone.utc).isoformat(),
-            "students": [
-                {
-                    "id": s.id,
-                    "registration_number": s.registration_number,
-                    "name": s.name,
-                    "date_of_birth": s.date_of_birth.isoformat(),
-                    "password_hash": s.password_hash,
-                    "is_password_set": s.is_password_set,
-                    "gender": s.gender,
-                    "mobile_number": s.mobile_number,
-                    "email": s.email,
-                    "cgpa": str(s.cgpa) if s.cgpa is not None else None,
-                    "section": s.section,
-                    "group_name": s.group_name,
-                }
-                for s in db.query(Student).order_by(Student.id.asc()).all()
-            ],
-            "teams": [
-                {
-                    "id": t.id,
-                    "team_number": t.team_number,
-                    "group_name": t.group_name,
-                    "team_size": t.team_size,
-                    "leader_student_id": t.leader_student_id,
-                    "is_locked": t.is_locked,
-                    "submitted_at": t.submitted_at.isoformat(),
-                }
-                for t in db.query(Team).order_by(Team.id.asc()).all()
-            ],
-            "team_members": [
-                {
-                    "id": m.id,
-                    "team_id": m.team_id,
-                    "student_id": m.student_id,
-                    "is_leader": m.is_leader,
-                    "member_order": m.member_order,
-                    "student_name": m.student_name,
-                    "registration_number": m.registration_number,
-                    "gender": m.gender,
-                    "section": m.section,
-                    "group_name": m.group_name,
-                }
-                for m in db.query(TeamMember).order_by(TeamMember.id.asc()).all()
-            ],
-            "team_counters": [
-                {
-                    "group_name": c.group_name,
-                    "prefix": c.prefix,
-                    "last_number": c.last_number,
-                }
-                for c in db.query(TeamCounter).all()
-            ],
-            "terms_acceptance": [
-                {
-                    "id": ta.id,
-                    "team_id": ta.team_id,
-                    "leader_student_id": ta.leader_student_id,
-                    "accepted": ta.accepted,
-                    "confirmation_text": ta.confirmation_text,
-                    "accepted_at": ta.accepted_at.isoformat(),
-                }
-                for ta in db.query(TermsAcceptance).order_by(TermsAcceptance.id.asc()).all()
-            ],
+            "students": _dump_rows(db, "students", "id"),
+            "teams": _dump_rows(db, "teams", "id"),
+            "team_members": _dump_rows(db, "team_members", "id"),
+            "team_counters": _dump_rows(db, "team_counters", "group_name"),
+            "terms_acceptance": _dump_rows(db, "terms_acceptance", "id"),
         }
 
     backup_file.write_text(json.dumps(payload, indent=2), encoding="utf-8")

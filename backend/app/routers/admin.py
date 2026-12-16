@@ -39,6 +39,7 @@ from app.services.excel_service import (
     build_not_registered_students_excel_bytes,
 )
 from app.services.student_import_service import (
+    generate_next_batch_number,
     generate_sample_template_xlsx,
     import_students_from_file,
 )
@@ -59,6 +60,7 @@ def _serialize_admin_student(student: Student) -> AdminStudentListItem:
     group_display = resolve_student_group_display(student.group_name, student.section)
     return AdminStudentListItem(
         id=student.id,
+        batch_number=student.batch_number,
         registration_number=student.registration_number,
         name=student.name,
         date_of_birth=student.date_of_birth,
@@ -214,6 +216,7 @@ def add_student(
     dob = parse_dob_ddmmyyyy(payload.date_of_birth)
     resolved_group = resolve_student_group_code(payload.group_name, payload.section)
     student = Student(
+        batch_number=generate_next_batch_number(db),
         registration_number=payload.registration_number,
         name=payload.name,
         date_of_birth=dob,
