@@ -88,7 +88,7 @@ export default function AdminUploadPage() {
       {result && (
         <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs space-y-4">
           <h2 className="text-lg font-bold text-slate-900">Import Summary</h2>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
             <div className="rounded-xl bg-slate-50 p-3 border border-slate-200">
               <p className="text-xs text-slate-500">Total Rows</p>
               <p className="text-xl font-extrabold text-slate-900">
@@ -96,7 +96,7 @@ export default function AdminUploadPage() {
               </p>
             </div>
             <div className="rounded-xl bg-emerald-50 p-3 border border-emerald-200">
-              <p className="text-xs text-emerald-700">Imported</p>
+              <p className="text-xs text-emerald-700">Inserted</p>
               <p className="text-xl font-extrabold text-emerald-900">
                 {result.imported_count}
               </p>
@@ -108,9 +108,15 @@ export default function AdminUploadPage() {
               </p>
             </div>
             <div className="rounded-xl bg-amber-50 p-3 border border-amber-200">
-              <p className="text-xs text-amber-700">Skipped</p>
+              <p className="text-xs text-amber-700">Unchanged</p>
               <p className="text-xl font-extrabold text-amber-900">
                 {result.skipped_count}
+              </p>
+            </div>
+            <div className="rounded-xl bg-slate-100 p-3 border border-slate-200">
+              <p className="text-xs text-slate-600">Duplicates</p>
+              <p className="text-xl font-extrabold text-slate-900">
+                {result.duplicate_count ?? 0}
               </p>
             </div>
             <div className="rounded-xl bg-red-50 p-3 border border-red-200">
@@ -119,15 +125,6 @@ export default function AdminUploadPage() {
                 {result.failed_count}
               </p>
             </div>
-          </div>
-
-          <div className="flex flex-wrap gap-3 text-xs font-semibold">
-            <span className="rounded-full bg-emerald-100 px-3 py-1 text-emerald-800">
-              Group A (Green): {result.group_a_count}
-            </span>
-            <span className="rounded-full bg-amber-100 px-3 py-1 text-amber-800">
-              Group B (Orange): {result.group_b_count}
-            </span>
           </div>
 
           {result.errors.length > 0 && (

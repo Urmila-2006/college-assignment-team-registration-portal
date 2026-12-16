@@ -15,6 +15,8 @@ from app.schemas import (
     AdminStudentListItem,
     BulkEmailRetryResponse,
     EmailLogItem,
+    ServerActionResponse,
+    ServerStatusResponse,
     SmtpTestRequest,
     SmtpTestResponse,
     StudentUploadResponse,
@@ -30,13 +32,14 @@ from app.services.email_service import (
     send_team_confirmation_emails,
 )
 from app.services.excel_service import (
-    NOT_REGISTERED_REPORT_NAME,
-    REPORT_SPECS,
-    STATUS_REPORT_SPECS,
+    REPORT_BUILDERS,
     build_all_reports_zip,
-    build_excel_report_bytes,
-    build_group_status_excel_bytes,
-    build_not_registered_students_excel_bytes,
+    build_report_bytes,
+)
+from app.services.server_management_service import (
+    get_server_status,
+    trigger_server_start,
+    trigger_server_stop,
 )
 from app.services.student_import_service import (
     generate_next_batch_number,
@@ -102,9 +105,20 @@ def get_dashboard_stats(
     four_member_teams = int(team_agg[5] or 0)
 
     total_registered_students = (
-        db.query(func.count(TeamMember.id)).scalar() or 0
+        db.query(func.count(func.distinct(TeamMember.student_id))).scalar() or 0
     )
     students_not_registered = max(0, total_students - total_registered_students)
+
+    section_rows = (
+        db.query(Student.section, func.count(Student.id))
+        .filter(Student.section.isnot(None))
+        .group_by(Student.section)
+        .all()
+    )
+    section_breakdown = {
+        sec: int(cnt or 0)
+        for sec, cnt in sorted(section_rows, key=lambda x: str(x[0]))
+    }
 
     email_agg = db.query(
         func.coalesce(func.sum(case((EmailLog.status == "SENT", 1), else_=0)), 0),
@@ -122,6 +136,7 @@ def get_dashboard_stats(
         four_member_teams=four_member_teams,
         students_not_registered=students_not_registered,
         total_registered_students=total_registered_students,
+        section_breakdown=section_breakdown,
         email_sent_count=int(email_agg[0] or 0),
         email_failed_count=int(email_agg[1] or 0),
         email_pending_count=int(email_agg[2] or 0),
@@ -149,32 +164,20 @@ def list_students(
     if search and search.strip():
         term = f"%{search.strip()}%"
         query = query.filter(
-            (Student.registration_number.ilike(term))
+            (Student.batch_number.ilike(term))
+            | (Student.registration_number.ilike(term))
             | (Student.name.ilike(term))
         )
 
     if section and section.strip():
         query = query.filter(Student.section == section.strip().upper())
 
-    if group_name and group_name.strip():
-        g = group_name.strip().upper()
-        if g in ("A", "GROUP A"):
-            query = query.filter(
-                (Student.group_name == "A")
-                | (Student.section.in_(("A1", "A2", "A3")))
-            )
-        elif g in ("B", "GROUP B"):
-            query = query.filter(
-                (Student.group_name == "B")
-                | (Student.section.in_(("A4", "A5", "A6")))
-            )
-
     if registration_status == "registered":
         query = query.filter(Student.team_membership.has())
     elif registration_status == "unregistered":
         query = query.filter(~Student.team_membership.has())
 
-    ordered = query.order_by(Student.registration_number.asc())
+    ordered = query.order_by(Student.batch_number.asc(), Student.registration_number.asc())
     if page is None:
         students = ordered.all()
         return [_serialize_admin_student(s) for s in students]
@@ -293,13 +296,10 @@ def list_teams(
     db: Session = Depends(get_db),
 ):
     query = db.query(Team).options(
-        joinedload(Team.members),
+        joinedload(Team.members).joinedload(TeamMember.student),
         joinedload(Team.terms_acceptance),
         joinedload(Team.email_logs),
     )
-
-    if group_name and group_name.strip():
-        query = query.filter(Team.group_name == group_name.strip())
 
     if team_size is not None:
         query = query.filter(Team.team_size == team_size)
@@ -314,6 +314,7 @@ def list_teams(
             (Team.team_number.ilike(term))
             | (Team.members.any(TeamMember.registration_number.ilike(term)))
             | (Team.members.any(TeamMember.student_name.ilike(term)))
+            | (Team.members.any(TeamMember.student.has(Student.batch_number.ilike(term))))
         )
 
     ordered = query.order_by(Team.team_number.asc())
@@ -343,7 +344,7 @@ def get_team_details(
     team = (
         db.query(Team)
         .options(
-            joinedload(Team.members),
+            joinedload(Team.members).joinedload(TeamMember.student),
             joinedload(Team.terms_acceptance),
             joinedload(Team.email_logs),
         )
@@ -501,24 +502,6 @@ def download_all_reports_zip(
 
 
 @router.get(
-    "/reports/Not_Registered_Students.xlsx",
-    dependencies=[Depends(rate_limit("admin_reports", 20, 60))],
-)
-def download_not_registered_students_report(
-    _admin: Admin = Depends(get_current_admin),
-    db: Session = Depends(get_db),
-):
-    xlsx_bytes = build_not_registered_students_excel_bytes(db)
-    return Response(
-        content=xlsx_bytes,
-        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        headers={
-            "Content-Disposition": f'attachment; filename="{NOT_REGISTERED_REPORT_NAME}"'
-        },
-    )
-
-
-@router.get(
     "/reports/{report_name}",
     dependencies=[Depends(rate_limit("admin_reports", 20, 60))],
 )
@@ -527,17 +510,12 @@ def download_single_excel_report(
     _admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
-    if report_name in REPORT_SPECS:
-        group_name, team_size = REPORT_SPECS[report_name]
-        xlsx_bytes = build_excel_report_bytes(db, group_name, team_size)
-    elif report_name in STATUS_REPORT_SPECS:
-        group_name, status_kind = STATUS_REPORT_SPECS[report_name]
-        xlsx_bytes = build_group_status_excel_bytes(db, group_name, status_kind)
-    else:
+    if report_name not in REPORT_BUILDERS:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Unknown report '{report_name}'.",
         )
+    xlsx_bytes = build_report_bytes(db, report_name)
     return Response(
         content=xlsx_bytes,
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
@@ -545,3 +523,35 @@ def download_single_excel_report(
             "Content-Disposition": f'attachment; filename="{report_name}"'
         },
     )
+
+
+@router.get("/server/status", response_model=ServerStatusResponse)
+def admin_server_status(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return get_server_status(db)
+
+
+@router.post(
+    "/server/start",
+    response_model=ServerActionResponse,
+    dependencies=[Depends(rate_limit("admin_server_control", 10, 60))],
+)
+def admin_server_start(
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return trigger_server_start(db, admin)
+
+
+@router.post(
+    "/server/stop",
+    response_model=ServerActionResponse,
+    dependencies=[Depends(rate_limit("admin_server_control", 10, 60))],
+)
+def admin_server_stop(
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return trigger_server_stop(db, admin)

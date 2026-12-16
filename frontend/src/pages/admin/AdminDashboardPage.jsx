@@ -2,16 +2,17 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   FileSpreadsheet,
-  Layers,
   Mail,
   RefreshCw,
   Send,
+  Server,
+  ShieldCheck,
   Upload,
   UserCheck,
   UserMinus,
   Users,
-  ShieldCheck,
 } from 'lucide-react'
+import { ALL_SECTIONS } from '../../services/validation'
 import { api } from '../../services/api'
 import { AdminDashboardSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
@@ -94,7 +95,7 @@ export default function AdminDashboardPage() {
   if (loading) return <AdminDashboardSkeleton />
   if (error) return <div className="mx-auto max-w-6xl p-6"><AlertBanner type="error">{error}</AlertBanner></div>
 
-  const cards = [
+  const primaryCards = [
     {
       label: 'Total Students',
       value: stats.total_students,
@@ -114,42 +115,20 @@ export default function AdminDashboardPage() {
       tone: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
     },
     {
-      label: 'Students Not Registered',
+      label: 'Not Registered Students',
       value: stats.students_not_registered,
       icon: UserMinus,
       tone: 'bg-[#FF6600]/12 text-[#FF6600] border border-[#FF6600]/30',
     },
-    {
-      label: 'Group A Teams',
-      value: stats.group_a_teams,
-      icon: Layers,
-      tone: 'bg-emerald-50 text-emerald-700 border border-emerald-200',
-    },
-    {
-      label: 'Group B Teams',
-      value: stats.group_b_teams,
-      icon: Layers,
-      tone: 'bg-amber-50 text-amber-700 border border-amber-200',
-    },
-    {
-      label: '2-Member Teams',
-      value: stats.two_member_teams,
-      icon: Users,
-      tone: 'bg-[#F5F7FC] text-[#010D47] border border-slate-200',
-    },
-    {
-      label: '3-Member Teams',
-      value: stats.three_member_teams,
-      icon: Users,
-      tone: 'bg-[#F5F7FC] text-[#010D47] border border-slate-200',
-    },
-    {
-      label: '4-Member Teams',
-      value: stats.four_member_teams,
-      icon: Users,
-      tone: 'bg-[#F5F7FC] text-[#010D47] border border-slate-200',
-    },
   ]
+
+  const teamSizeCards = [
+    { label: '2-Member Teams', value: stats.two_member_teams },
+    { label: '3-Member Teams', value: stats.three_member_teams },
+    { label: '4-Member Teams', value: stats.four_member_teams },
+  ]
+
+  const sectionCounts = stats.section_breakdown || {}
 
   const progressPct =
     stats.total_students > 0
@@ -180,6 +159,33 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
+      {/* 4 Primary Stat Cards in One Row on Desktop */}
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        {primaryCards.map((card) => {
+          const Icon = card.icon
+          return (
+            <div
+              key={card.label}
+              className="portal-card flex items-center justify-between p-5 hover:border-[#010D47]/35 transition"
+            >
+              <div>
+                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
+                  {card.label}
+                </p>
+                <p className="mt-1.5 text-3xl font-black text-[#010D47]">
+                  {card.value}
+                </p>
+              </div>
+              <div
+                className={`flex h-12 w-12 items-center justify-center rounded-2xl shrink-0 ${card.tone}`}
+              >
+                <Icon className="h-6 w-6" />
+              </div>
+            </div>
+          )
+        })}
+      </div>
+
       {/* Registration Progress Bar */}
       <div className="portal-card p-6">
         <div className="flex items-center justify-between text-sm font-bold text-[#010D47] mb-2.5">
@@ -196,31 +202,47 @@ export default function AdminDashboardPage() {
         </div>
       </div>
 
-      {/* 9 Stat Cards */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-        {cards.map((card) => {
-          const Icon = card.icon
-          return (
-            <div
-              key={card.label}
-              className="portal-card flex items-center justify-between p-5 hover:border-[#010D47]/35 transition"
-            >
-              <div>
-                <p className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  {card.label}
-                </p>
-                <p className="mt-1.5 text-3xl font-black text-[#010D47]">
-                  {card.value}
-                </p>
-              </div>
+      {/* Team Sizes & Section Distribution (A1-A6, No Group A/B) */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+        <div className="portal-card p-5 lg:col-span-5 space-y-3">
+          <h2 className="text-sm font-bold uppercase tracking-wide text-[#010D47]">
+            Teams by Size
+          </h2>
+          <div className="grid grid-cols-3 gap-3">
+            {teamSizeCards.map((tc) => (
               <div
-                className={`flex h-12 w-12 items-center justify-center rounded-2xl ${card.tone}`}
+                key={tc.label}
+                className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3 text-center"
               >
-                <Icon className="h-6 w-6" />
+                <p className="text-[11px] font-bold uppercase text-slate-500">
+                  {tc.label}
+                </p>
+                <p className="mt-1 text-2xl font-black text-[#010D47]">
+                  {tc.value}
+                </p>
               </div>
-            </div>
-          )
-        })}
+            ))}
+          </div>
+        </div>
+
+        <div className="portal-card p-5 lg:col-span-7 space-y-3">
+          <h2 className="text-sm font-bold uppercase tracking-wide text-[#010D47]">
+            Student Distribution Across Sections (A1–A6)
+          </h2>
+          <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
+            {ALL_SECTIONS.map((sec) => (
+              <div
+                key={sec}
+                className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3 text-center"
+              >
+                <p className="text-xs font-bold text-[#010D47]">{sec}</p>
+                <p className="mt-1 text-xl font-black text-[#010D47]">
+                  {sectionCounts[sec] ?? 0}
+                </p>
+              </div>
+            ))}
+          </div>
+        </div>
       </div>
 
       {/* Confirmation Email Delivery & Gmail SMTP Test */}
@@ -323,7 +345,7 @@ export default function AdminDashboardPage() {
       </div>
 
       {/* Quick Navigation */}
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Link
           to="/admin/students"
           className="portal-card p-5 hover:border-[#010D47] hover:shadow-md transition"
@@ -332,8 +354,7 @@ export default function AdminDashboardPage() {
             Student Management →
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Search students by registration number, check registration status, or
-            add individual students.
+            Search students by Batch Number, Registration Number, or Name, and filter by Section (A1–A6).
           </p>
         </Link>
         <Link
@@ -344,8 +365,7 @@ export default function AdminDashboardPage() {
             Team Management →
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Filter teams by Group A/B, team size (2–4), or section (A1–A6), and
-            inspect full member rosters.
+            Filter registered teams by team size (2–4) or section (A1–A6) and inspect full member details.
           </p>
         </Link>
         <Link
@@ -353,11 +373,22 @@ export default function AdminDashboardPage() {
           className="portal-card p-5 hover:border-[#010D47] hover:shadow-md transition"
         >
           <h2 className="text-base font-bold text-[#010D47]">
-            Excel &amp; ZIP Exports →
+            Excel Reports →
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Download the 6 live Group/Size Excel reports, Not Registered report,
-            or all together as a ZIP archive.
+            Download the 7 separate Excel workbooks or all together as a ZIP archive.
+          </p>
+        </Link>
+        <Link
+          to="/admin/server"
+          className="portal-card p-5 hover:border-[#010D47] hover:shadow-md transition"
+        >
+          <h2 className="text-base font-bold text-[#010D47] flex items-center gap-1.5">
+            <Server className="h-4 w-4 text-[#FF6600]" />
+            Server Management →
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Inspect Railway application health, audit history, and authorized start/stop controls.
           </p>
         </Link>
       </div>

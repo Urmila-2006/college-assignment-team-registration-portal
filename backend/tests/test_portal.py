@@ -458,75 +458,106 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     assert stats["total_registered_students"] == 4
     assert stats["students_not_registered"] == 1
 
-    # Single Excel report verification (Group A Green theme, 10 columns A..J, merged Team Number)
-    xlsx_resp = client.get(
-        "/api/admin/reports/Group_A_2_Members.xlsx",
+    # Batch number & search verification
+    bn_search = client.get(
+        "/api/admin/students?search=24CSE001",
         headers={"Authorization": f"Bearer {admin_token}"},
     )
-    assert xlsx_resp.status_code == 200
-    wb = load_workbook(BytesIO(xlsx_resp.content))
-    ws = wb.active
-    assert [ws.cell(row=1, column=c).value for c in range(1, 11)] == [
-        "Team Number",
-        "Student Name",
+    assert bn_search.status_code == 200
+    assert len(bn_search.json()) == 1
+    assert bn_search.json()[0]["batch_number"] == "24CSE001"
+
+    # Server management RBAC & status check (credentials never leaked)
+    student_srv = client.get(
+        "/api/admin/server/status",
+        headers={"Authorization": f"Bearer {leader_token}"},
+    )
+    assert student_srv.status_code == 403
+    admin_srv = client.get(
+        "/api/admin/server/status",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert admin_srv.status_code == 200
+    srv_json = admin_srv.json()
+    assert "RAILWAY_API_TOKEN" not in str(srv_json.get("active_deployment_id") or "")
+
+    # Verify all 7 separate Excel exports + ZIP archive
+    reg_xlsx = client.get(
+        "/api/admin/reports/Registered_Students.xlsx",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert reg_xlsx.status_code == 200
+    ws_reg = load_workbook(BytesIO(reg_xlsx.content)).active
+    assert [ws_reg.cell(row=1, column=c).value for c in range(1, 15)] == [
+        "S.No",
+        "Batch Number",
         "Registration Number",
-        "Mobile Number",
-        "Email ID",
+        "Student Name",
         "Gender",
-        "CGPA",
         "Section",
-        "GitHub Link",
-        "LinkedIn Link",
+        "Email Address",
+        "Mobile Number",
+        "Team ID",
+        "Team Leader",
+        "Team Size",
+        "CGPA",
+        "GitHub Profile URL",
+        "LinkedIn Profile URL",
     ]
-    assert ws.cell(row=1, column=1).fill.start_color.rgb == "FF166534"
-    assert ws.cell(row=2, column=1).value == "GA-001"
-    assert ws.cell(row=3, column=1).value is None
-    assert "A2:A3" in [str(r) for r in ws.merged_cells.ranges]
-    assert ws.cell(row=2, column=2).value == "Aarav Sharma (Leader)"
-    assert ws.cell(row=2, column=3).value == "24091A0501"
-    assert ws.cell(row=3, column=3).value == "24091A0502"
+    assert ws_reg.max_row == 5  # 1 header + 4 registered students
 
-    # Group B Excel report verification (Orange theme)
-    xlsx_b_resp = client.get(
-        "/api/admin/reports/Group_B_2_Members.xlsx",
-        headers={"Authorization": f"Bearer {admin_token}"},
-    )
-    assert xlsx_b_resp.status_code == 200
-    wb_b = load_workbook(BytesIO(xlsx_b_resp.content))
-    ws_b = wb_b.active
-    assert ws_b.cell(row=1, column=1).fill.start_color.rgb == "FFC2410C"
-    assert ws_b.cell(row=2, column=1).value == "GB-001"
-    assert "A2:A3" in [str(r) for r in ws_b.merged_cells.ranges]
-
-    # Not Registered Students Excel report verification (Group A & Group B sheets)
     unreg_resp = client.get(
         "/api/admin/reports/Not_Registered_Students.xlsx",
         headers={"Authorization": f"Bearer {admin_token}"},
     )
     assert unreg_resp.status_code == 200
     wb_u = load_workbook(BytesIO(unreg_resp.content))
-    assert wb_u.sheetnames == ["Group A", "Group B"]
-    ws_ua = wb_u["Group A"]
-    ws_ub = wb_u["Group B"]
-    assert [ws_ua.cell(row=1, column=c).value for c in range(1, 10)] == [
+    assert wb_u.sheetnames == ["Not_Registered_Students"]
+    ws_u = wb_u.active
+    assert [ws_u.cell(row=1, column=c).value for c in range(1, 8)] == [
         "S.No",
-        "Student Name",
+        "Batch Number",
         "Registration Number",
-        "Mobile Number",
-        "Email ID",
+        "Student Name",
         "Gender",
-        "CGPA",
         "Section",
-        "Group",
+        "Registration Status",
     ]
-    assert ws_ua.cell(row=1, column=1).fill.start_color.rgb == "FF166534"
-    assert ws_ub.cell(row=1, column=1).fill.start_color.rgb == "FFC2410C"
-    assert ws_ua.cell(row=2, column=1).value == 1
-    assert ws_ua.cell(row=2, column=3).value == "24091A0503"
-    assert ws_ua.cell(row=2, column=9).value == "Group A"
-    assert ws_ub.max_row == 1
+    assert ws_u.max_row == 2
+    assert ws_u.cell(row=2, column=3).value == "24091A0503"
 
-    # ZIP download contains all 6 Excel files
+    two_resp = client.get(
+        "/api/admin/reports/Two_Member_Teams.xlsx",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert two_resp.status_code == 200
+    ws_2 = load_workbook(BytesIO(two_resp.content)).active
+    assert ws_2.max_row == 3  # 1 header + 2 teams of size 2
+
+    complete_stu = client.get(
+        "/api/admin/reports/Complete_Student_Database.xlsx",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert complete_stu.status_code == 200
+    ws_cs = load_workbook(BytesIO(complete_stu.content)).active
+    assert ws_cs.max_row == 6  # 1 header + 5 students
+
+    complete_tm = client.get(
+        "/api/admin/reports/Complete_Team_Details.xlsx",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert complete_tm.status_code == 200
+    ws_ct = load_workbook(BytesIO(complete_tm.content)).active
+    assert ws_ct.max_row == 5  # 1 header + 4 member rows across 2 teams
+
+    # Old group report endpoints must no longer exist
+    old_group_resp = client.get(
+        "/api/admin/reports/Group_A_2_Members.xlsx",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert old_group_resp.status_code == 404
+
+    # ZIP download contains all 7 Excel files
     zip_resp = client.get(
         "/api/admin/reports/all/zip",
         headers={"Authorization": f"Bearer {admin_token}"},
@@ -535,12 +566,13 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     with zipfile.ZipFile(BytesIO(zip_resp.content), "r") as zf:
         names = set(zf.namelist())
         assert names == {
-            "Group_A_2_Members.xlsx",
-            "Group_A_3_Members.xlsx",
-            "Group_A_4_Members.xlsx",
-            "Group_B_2_Members.xlsx",
-            "Group_B_3_Members.xlsx",
-            "Group_B_4_Members.xlsx",
+            "Registered_Students.xlsx",
+            "Not_Registered_Students.xlsx",
+            "Two_Member_Teams.xlsx",
+            "Three_Member_Teams.xlsx",
+            "Four_Member_Teams.xlsx",
+            "Complete_Student_Database.xlsx",
+            "Complete_Team_Details.xlsx",
         }
 
 

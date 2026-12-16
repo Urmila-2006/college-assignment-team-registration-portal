@@ -7,6 +7,7 @@ import {
   LayoutDashboard,
   LogOut,
   Menu,
+  Server,
   ShieldCheck,
   Upload,
   Users,
@@ -45,6 +46,12 @@ const ADMIN_NAV_ITEMS = [
     to: '/admin/reports',
     label: 'Excel Reports',
     icon: FileSpreadsheet,
+    end: true,
+  },
+  {
+    to: '/admin/server',
+    label: 'Server Management',
+    icon: Server,
     end: true,
   },
 ]

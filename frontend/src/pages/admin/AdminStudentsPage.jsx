@@ -13,11 +13,13 @@ export default function AdminStudentsPage() {
 
   const [search, setSearch] = useState('')
   const [debouncedSearch, setDebouncedSearch] = useState('')
-  const [groupFilter, setGroupFilter] = useState('')
+  const [sectionFilter, setSectionFilter] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [totalCount, setTotalCount] = useState(0)
+
+  const PAGE_SIZE = 25
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -33,7 +35,6 @@ export default function AdminStudentsPage() {
     name: '',
     date_of_birth: '',
     gender: '',
-    group_name: '',
     section: '',
     mobile_number: '',
     email: '',
@@ -49,10 +50,10 @@ export default function AdminStudentsPage() {
     try {
       const data = await api.getAdminStudents({
         search: debouncedSearch.trim(),
-        group_name: groupFilter,
+        section: sectionFilter,
         status: statusFilter,
         page,
-        page_size: 25,
+        page_size: PAGE_SIZE,
       })
       if (Array.isArray(data)) {
         setStudents(data)
@@ -68,7 +69,7 @@ export default function AdminStudentsPage() {
     } finally {
       setLoading(false)
     }
-  }, [debouncedSearch, groupFilter, statusFilter, page])
+  }, [debouncedSearch, sectionFilter, statusFilter, page])
 
   useEffect(() => {
     fetchStudents()
@@ -91,7 +92,6 @@ export default function AdminStudentsPage() {
         name: formState.name.trim(),
         date_of_birth: formState.date_of_birth.trim(),
         gender: formState.gender || null,
-        group_name: formState.group_name || null,
         section: formState.section || null,
         mobile_number: formState.mobile_number.trim() || null,
         email: formState.email.trim() || null,
@@ -99,14 +99,13 @@ export default function AdminStudentsPage() {
       }
       const created = await api.addAdminStudent(payload)
       setAddSuccess(
-        `Added ${created.name} (${created.registration_number}) successfully.`
+        `Added ${created.name} (${created.registration_number}, Batch ${created.batch_number}) successfully.`
       )
       setFormState({
         registration_number: '',
         name: '',
         date_of_birth: '',
         gender: '',
-        group_name: '',
         section: '',
         mobile_number: '',
         email: '',
@@ -128,7 +127,7 @@ export default function AdminStudentsPage() {
             Student Management
           </h1>
           <p className="text-sm text-slate-500">
-            Search preloaded college student records and add individual students.
+            Search students by Batch Number, Registration Number (HTNO), or Name and filter by Section (A1–A6).
           </p>
         </div>
 
@@ -153,7 +152,7 @@ export default function AdminStudentsPage() {
         >
           <div className="flex items-center gap-2 text-base font-bold text-[#010D47]">
             <Plus className="h-5 w-5 text-[#FF6600]" />
-            Add Individual Student
+            Add Individual Student (Auto-generates next 24CSE Batch Number)
           </div>
 
           {addError && <AlertBanner type="error">{addError}</AlertBanner>}
@@ -162,7 +161,7 @@ export default function AdminStudentsPage() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
-                Registration Number *
+                Registration Number (HTNO) *
               </label>
               <input
                 type="text"
@@ -181,7 +180,7 @@ export default function AdminStudentsPage() {
 
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
-                Full Name *
+                Student Name *
               </label>
               <input
                 type="text"
@@ -212,16 +211,17 @@ export default function AdminStudentsPage() {
 
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
-                Gender (Optional)
+                Gender *
               </label>
               <select
+                required
                 value={formState.gender}
                 onChange={(e) =>
                   setFormState({ ...formState, gender: e.target.value })
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
-                <option value="">Not specified</option>
+                <option value="">Select gender</option>
                 <option value="Male">Male</option>
                 <option value="Female">Female</option>
               </select>
@@ -229,33 +229,17 @@ export default function AdminStudentsPage() {
 
             <div>
               <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
-                Group (Optional)
+                Section *
               </label>
               <select
-                value={formState.group_name}
-                onChange={(e) =>
-                  setFormState({ ...formState, group_name: e.target.value })
-                }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-              >
-                <option value="">Not specified</option>
-                <option value="A">Group A</option>
-                <option value="B">Group B</option>
-              </select>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
-                Section (Optional)
-              </label>
-              <select
+                required
                 value={formState.section}
                 onChange={(e) =>
                   setFormState({ ...formState, section: e.target.value })
                 }
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               >
-                <option value="">Not specified</option>
+                <option value="">Select Section (A1–A6)</option>
                 {ALL_SECTIONS.map((s) => (
                   <option key={s} value={s}>
                     {s}
@@ -333,22 +317,25 @@ export default function AdminStudentsPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by Registration Number or Student Name..."
+            placeholder="Search by Batch Number, Registration Number, or Student Name..."
             className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
           />
         </div>
 
         <select
-          value={groupFilter}
+          value={sectionFilter}
           onChange={(e) => {
-            setGroupFilter(e.target.value)
+            setSectionFilter(e.target.value)
             setPage(1)
           }}
           className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
         >
-          <option value="">All Groups</option>
-          <option value="A">Group A</option>
-          <option value="B">Group B</option>
+          <option value="">All Sections (A1–A6)</option>
+          {ALL_SECTIONS.map((s) => (
+            <option key={s} value={s}>
+              Section {s}
+            </option>
+          ))}
         </select>
 
         <select
@@ -360,66 +347,78 @@ export default function AdminStudentsPage() {
           className="rounded-xl border border-slate-300 px-3 py-2 text-sm"
         >
           <option value="">All Registration Statuses</option>
-          <option value="registered">Registered in Team</option>
-          <option value="unregistered">Not Yet Registered</option>
+          <option value="registered">Registered</option>
+          <option value="unregistered">Not Registered</option>
         </select>
       </div>
 
       {error && <AlertBanner type="error">{error}</AlertBanner>}
 
       {loading ? (
-        <TableSkeleton rows={8} cols={5} />
+        <TableSkeleton rows={8} cols={9} />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-[#010D47] text-white">
               <tr className="text-left text-xs font-bold uppercase tracking-wider">
-                <th className="w-[18%] px-4 py-3">Reg. Number</th>
-                <th className="w-[32%] px-4 py-3">Name</th>
-                <th className="w-[14%] px-4 py-3">Gender</th>
-                <th className="w-[16%] px-4 py-3">Group</th>
-                <th className="w-[20%] px-4 py-3">Team Status</th>
+                <th className="px-3 py-3">S.No</th>
+                <th className="px-3 py-3">Batch Number</th>
+                <th className="px-3 py-3">Reg. No (HTNO)</th>
+                <th className="px-3 py-3">Student Name</th>
+                <th className="px-3 py-3">Gender</th>
+                <th className="px-3 py-3">Section</th>
+                <th className="px-3 py-3">Email Address</th>
+                <th className="px-3 py-3">Mobile Number</th>
+                <th className="px-3 py-3">Registration Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-200">
               {students.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={5}
+                    colSpan={9}
                     className="px-4 py-8 text-center text-sm text-slate-500"
                   >
                     No students match your current search or filter.
                   </td>
                 </tr>
               ) : (
-                students.map((s) => (
+                students.map((s, idx) => (
                   <tr key={s.id} className="hover:bg-slate-50/70">
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-slate-900">
+                    <td className="px-3 py-3 text-xs font-semibold text-slate-500">
+                      {(page - 1) * PAGE_SIZE + idx + 1}
+                    </td>
+                    <td className="px-3 py-3 font-mono text-xs font-bold text-[#010D47]">
+                      {s.batch_number}
+                    </td>
+                    <td className="px-3 py-3 font-mono text-xs font-bold text-slate-900">
                       {s.registration_number}
                     </td>
-                    <td className="px-4 py-3 font-semibold text-slate-800">
+                    <td className="px-3 py-3 font-semibold text-slate-800">
                       {s.name}
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-700">
+                    <td className="px-3 py-3 text-xs text-slate-700">
                       {s.gender || '—'}
                     </td>
-                    <td className="px-4 py-3">
-                      {s.group_name === 'A' ? (
-                        <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                          Group A
-                        </span>
-                      ) : s.group_name === 'B' ? (
-                        <span className="inline-flex rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-800">
-                          Group B
+                    <td className="px-3 py-3">
+                      {s.section ? (
+                        <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-[#010D47]">
+                          {s.section}
                         </span>
                       ) : (
-                        <span className="text-xs text-slate-400">Unassigned</span>
+                        <span className="text-xs text-slate-400">—</span>
                       )}
                     </td>
-                    <td className="px-4 py-3">
+                    <td className="px-3 py-3 text-xs text-slate-600">
+                      {s.email || '—'}
+                    </td>
+                    <td className="px-3 py-3 font-mono text-xs text-slate-600">
+                      {s.mobile_number || '—'}
+                    </td>
+                    <td className="px-3 py-3">
                       {s.is_registered ? (
-                        <span className="inline-flex rounded-full bg-[#010D47] px-2.5 py-0.5 text-xs font-bold text-[#00FFFF]">
-                          {s.team_number} {s.is_team_leader ? '(Leader)' : ''}
+                        <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                          Registered{s.team_number ? ` (${s.team_number})` : ''}
                         </span>
                       ) : (
                         <span className="inline-flex rounded-full bg-[#FF6600]/12 px-2.5 py-0.5 text-xs font-bold text-[#FF6600]">

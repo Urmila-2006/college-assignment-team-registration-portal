@@ -88,6 +88,7 @@ def serialize_team(team: Team) -> TeamResponse:
                 id=m.id,
                 member_order=m.member_order,
                 is_leader=m.is_leader,
+                batch_number=m.student.batch_number if m.student else None,
                 student_name=m.student_name,
                 registration_number=m.registration_number,
                 gender=m.gender,
@@ -111,7 +112,7 @@ def get_student_team(db: Session, student_id: int) -> Team | None:
     membership = (
         db.query(TeamMember)
         .options(
-            joinedload(TeamMember.team).joinedload(Team.members),
+            joinedload(TeamMember.team).joinedload(Team.members).joinedload(TeamMember.student),
             joinedload(TeamMember.team).joinedload(Team.terms_acceptance),
             joinedload(TeamMember.team).joinedload(Team.email_logs),
         )
@@ -416,7 +417,10 @@ def submit_team(
 
     created_team = (
         db.query(Team)
-        .options(joinedload(Team.members), joinedload(Team.terms_acceptance))
+        .options(
+            joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.terms_acceptance),
+        )
         .filter(Team.id == team.id)
         .one()
     )

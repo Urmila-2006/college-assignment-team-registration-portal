@@ -106,7 +106,8 @@ export default function AdminTeamDetailsPage() {
                 Team {team.team_number}
               </h1>
               <p className="text-sm text-slate-200 mt-1">
-                {team.group_name} • {team.team_size} Members • Submitted{' '}
+                {team.team_size} Members • Sections:{' '}
+                {[...new Set((team.members || []).map((m) => m.section))].join(', ')} • Submitted{' '}
                 {new Date(team.submitted_at).toLocaleString()}
               </p>
             </div>
@@ -128,6 +129,7 @@ export default function AdminTeamDetailsPage() {
               <thead className="bg-[#010D47] text-white">
                 <tr className="text-left text-xs font-bold uppercase tracking-wider">
                   <th className="px-4 py-3">#</th>
+                  <th className="px-4 py-3">Batch No</th>
                   <th className="px-4 py-3">Student Name</th>
                   <th className="px-4 py-3">Reg. No</th>
                   <th className="px-4 py-3">Gender</th>
@@ -143,6 +145,9 @@ export default function AdminTeamDetailsPage() {
                   <tr key={m.id} className={m.is_leader ? 'bg-blue-50/40' : ''}>
                     <td className="px-4 py-3 font-bold text-slate-700">
                       {m.member_order}
+                    </td>
+                    <td className="px-4 py-3 font-mono text-xs font-bold text-[#010D47]">
+                      {m.batch_number || '—'}
                     </td>
                     <td className="px-4 py-3 font-semibold text-slate-900">
                       <div className="flex items-center gap-1.5">
@@ -301,7 +306,7 @@ export default function AdminTeamDetailsPage() {
       <ConfirmDialog
         open={clearOpen}
         title={`Clear Team ${team.team_number}?`}
-        message={`Clearing Team ${team.team_number} (${team.group_name}) will remove this active team registration and release its ${team.team_size} student(s) (${team.members.map((m) => m.registration_number).join(', ')}) back to Not Registered status so they can form another team. Student records will NOT be deleted.`}
+        message={`Clearing Team ${team.team_number} will remove this active team registration and release its ${team.team_size} student(s) (${team.members.map((m) => m.registration_number).join(', ')}) back to Not Registered status so they can form another team. Student records will NOT be deleted.`}
         confirmText={clearing ? 'Clearing...' : `Yes, Clear ${team.team_number}`}
         onConfirm={handleConfirmClear}
         onCancel={() => {

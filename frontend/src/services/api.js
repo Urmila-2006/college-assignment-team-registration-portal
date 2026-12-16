@@ -271,11 +271,10 @@ export const api = {
 
   // Admin
   getAdminStats: () => request('/api/admin/stats'),
-  getAdminStudents: ({ search = '', section = '', group_name = '', status = '', page = null, page_size = 25 } = {}) => {
+  getAdminStudents: ({ search = '', section = '', status = '', page = null, page_size = 25 } = {}) => {
     const params = new URLSearchParams()
     if (search) params.set('search', search)
     if (section) params.set('section', section)
-    if (group_name) params.set('group_name', group_name)
     if (status) params.set('status', status)
     if (page !== null && page !== undefined) {
       params.set('page', String(page))
@@ -300,9 +299,8 @@ export const api = {
   },
   downloadStudentsTemplate: () =>
     downloadFile('/api/admin/students/template', 'students_upload_template.xlsx'),
-  getAdminTeams: ({ group_name = '', team_size = '', section = '', search = '', page = null, page_size = 20 } = {}) => {
+  getAdminTeams: ({ team_size = '', section = '', search = '', page = null, page_size = 20 } = {}) => {
     const params = new URLSearchParams()
-    if (group_name) params.set('group_name', group_name)
     if (team_size) params.set('team_size', String(team_size))
     if (section) params.set('section', section)
     if (search) params.set('search', search)
@@ -355,4 +353,15 @@ export const api = {
     downloadFile(`/api/admin/reports/${filename}`, filename),
   downloadAllReportsZip: () =>
     downloadFile('/api/admin/reports/all/zip', 'College_Team_Reports.zip'),
+  getAdminServerStatus: () => request('/api/admin/server/status'),
+  startAdminServer: () =>
+    request('/api/admin/server/start', {
+      method: 'POST',
+      timeoutMs: 30000,
+    }),
+  stopAdminServer: () =>
+    request('/api/admin/server/stop', {
+      method: 'POST',
+      timeoutMs: 30000,
+    }),
 }

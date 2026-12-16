@@ -23,6 +23,7 @@ import AdminUploadPage from './pages/admin/AdminUploadPage'
 import AdminTeamsPage from './pages/admin/AdminTeamsPage'
 import AdminTeamDetailsPage from './pages/admin/AdminTeamDetailsPage'
 import AdminReportsPage from './pages/admin/AdminReportsPage'
+import AdminServerPage from './pages/admin/AdminServerPage'
 
 function PublicLayout() {
   return (
@@ -113,6 +114,7 @@ export default function App() {
               <Route path="/admin/teams" element={<AdminTeamsPage />} />
               <Route path="/admin/teams/:teamId" element={<AdminTeamDetailsPage />} />
               <Route path="/admin/reports" element={<AdminReportsPage />} />
+              <Route path="/admin/server" element={<AdminServerPage />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/login" replace />} />

@@ -260,6 +260,7 @@ class TeamMemberResponse(BaseModel):
     id: int
     member_order: int
     is_leader: bool
+    batch_number: str | None = None
     student_name: str
     registration_number: str
     gender: str
@@ -480,13 +481,54 @@ class StudentUploadResponse(BaseModel):
 class AdminDashboardStats(BaseModel):
     total_students: int
     total_teams: int
-    group_a_teams: int
-    group_b_teams: int
+    group_a_teams: int = 0
+    group_b_teams: int = 0
     two_member_teams: int
     three_member_teams: int
     four_member_teams: int
     students_not_registered: int
     total_registered_students: int
+    section_breakdown: dict[str, int] = {}
     email_sent_count: int = 0
     email_failed_count: int = 0
     email_pending_count: int = 0
+
+
+class ServerAuditLogItem(BaseModel):
+    id: int
+    admin_username: str
+    action: str
+    status: str
+    deployment_id: str | None = None
+    service_id: str | None = None
+    details: str | None = None
+    created_at: datetime
+
+
+class ServerStatusResponse(BaseModel):
+    status: str
+    health_status: str
+    configured: bool
+    can_stop: bool
+    can_start_independently: bool
+    provider: str = "Railway"
+    environment_configured: bool
+    service_configured: bool
+    controller_configured: bool
+    database_protected: bool
+    last_started_at: datetime | None = None
+    last_stopped_at: datetime | None = None
+    active_deployment_id: str | None = None
+    active_deployment_status: str | None = None
+    message: str
+    limitation_notice: str | None = None
+    audit_logs: list[ServerAuditLogItem] = []
+
+
+class ServerActionResponse(BaseModel):
+    ok: bool
+    action: str
+    status: str
+    message: str
+    deployment_id: str | None = None
+    timestamp: datetime

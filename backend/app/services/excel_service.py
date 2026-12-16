@@ -6,122 +6,29 @@ import zipfile
 from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
-from sqlalchemy import func, or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.models import Student, Team, TeamMember
-from app.services.validation import resolve_student_group_code
 
-REPORT_SPECS: dict[str, tuple[str, int]] = {
-    "Group_A_2_Members.xlsx": ("Group A", 2),
-    "Group_A_3_Members.xlsx": ("Group A", 3),
-    "Group_A_4_Members.xlsx": ("Group A", 4),
-    "Group_B_2_Members.xlsx": ("Group B", 2),
-    "Group_B_3_Members.xlsx": ("Group B", 3),
-    "Group_B_4_Members.xlsx": ("Group B", 4),
-}
+REPORT_FILENAMES = (
+    "Registered_Students.xlsx",
+    "Not_Registered_Students.xlsx",
+    "Two_Member_Teams.xlsx",
+    "Three_Member_Teams.xlsx",
+    "Four_Member_Teams.xlsx",
+    "Complete_Student_Database.xlsx",
+    "Complete_Team_Details.xlsx",
+)
 
-NOT_REGISTERED_REPORT_NAME = "Not_Registered_Students.xlsx"
-
-STATUS_REPORT_SPECS: dict[str, tuple[str, str]] = {
-    "Group_A_Registered_Students.xlsx": ("Group A", "registered"),
-    "Group_A_Not_Registered_Students.xlsx": ("Group A", "unregistered"),
-    "Group_B_Registered_Students.xlsx": ("Group B", "registered"),
-    "Group_B_Not_Registered_Students.xlsx": ("Group B", "unregistered"),
-}
-
-STATUS_REPORT_HEADERS = [
-    "S.No",
-    "Student Name",
-    "Registration Number",
-    "Gender",
-    "Mobile Number",
-    "Email ID",
-    "CGPA",
-    "Group",
-    "Section",
-    "LinkedIn Profile",
-    "GitHub Profile",
-    "Team Number",
-    "Team Leader Name",
-    "Team Size",
-    "Registration Status",
-]
-
-STATUS_REPORT_MIN_WIDTHS = [
-    8.0,
-    26.0,
-    22.0,
-    10.0,
-    16.0,
-    30.0,
-    9.0,
-    12.0,
-    11.0,
-    46.0,
-    36.0,
-    15.0,
-    24.0,
-    11.0,
-    17.0,
-]
-
-# Exact column order matching uploaded Group_B_2_Members.xlsx layout (A..J)
-REGISTERED_HEADERS = [
-    "Team Number",
-    "Student Name",
-    "Registration Number",
-    "Mobile Number",
-    "Email ID",
-    "Gender",
-    "CGPA",
-    "Section",
-    "GitHub Link",
-    "LinkedIn Link",
-]
-
-REGISTERED_MIN_WIDTHS = [15.0, 28.0, 23.0, 17.0, 31.0, 10.0, 9.0, 11.0, 36.0, 52.0]
-
-NOT_REGISTERED_HEADERS = [
-    "S.No",
-    "Student Name",
-    "Registration Number",
-    "Mobile Number",
-    "Email ID",
-    "Gender",
-    "CGPA",
-    "Section",
-    "Group",
-    "Registration Status",
-]
-
-NOT_REGISTERED_MIN_WIDTHS = [10.0, 28.0, 23.0, 17.0, 31.0, 10.0, 9.0, 12.0, 14.0, 18.0]
-
-# Group color palettes (Green theme for Group A, Orange theme for Group B)
-GROUP_THEMES: dict[str, dict[str, PatternFill]] = {
-    "Group A": {
-        "header": PatternFill(
-            start_color="FF166534", end_color="FF166534", fill_type="solid"
-        ),
-        "even": PatternFill(
-            start_color="FFF0FDF4", end_color="FFF0FDF4", fill_type="solid"
-        ),
-        "odd": PatternFill(
-            start_color="FFFFFFFF", end_color="FFFFFFFF", fill_type="solid"
-        ),
-    },
-    "Group B": {
-        "header": PatternFill(
-            start_color="FFC2410C", end_color="FFC2410C", fill_type="solid"
-        ),
-        "even": PatternFill(
-            start_color="FFFFF7ED", end_color="FFFFF7ED", fill_type="solid"
-        ),
-        "odd": PatternFill(
-            start_color="FFFFFFFF", end_color="FFFFFFFF", fill_type="solid"
-        ),
-    },
-}
+HEADER_FILL = PatternFill(
+    start_color="FF010D47", end_color="FF010D47", fill_type="solid"
+)
+EVEN_ROW_FILL = PatternFill(
+    start_color="FFF5F7FC", end_color="FFF5F7FC", fill_type="solid"
+)
+ODD_ROW_FILL = PatternFill(
+    start_color="FFFFFFFF", end_color="FFFFFFFF", fill_type="solid"
+)
 
 HEADER_FONT = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
 LEADER_FONT = Font(name="Calibri", size=10, bold=True, color="0F172A")
@@ -131,12 +38,16 @@ LINK_FONT = Font(name="Calibri", size=10, underline="single", color="1D4ED8")
 THIN_SIDE = Side(border_style="thin", color="CBD5E1")
 TEAM_END_SIDE = Side(border_style="medium", color="64748B")
 
+CELL_BORDER = Border(
+    left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=THIN_SIDE
+)
 
-def _style_header_row(ws, headers: list[str], header_fill: PatternFill) -> None:
+
+def _style_header_row(ws, headers: list[str]) -> None:
     ws.append(headers)
     for col_idx in range(1, len(headers) + 1):
         cell = ws.cell(row=1, column=col_idx)
-        cell.fill = header_fill
+        cell.fill = HEADER_FILL
         cell.font = HEADER_FONT
         cell.alignment = Alignment(
             horizontal="center", vertical="center", wrap_text=True
@@ -144,353 +55,444 @@ def _style_header_row(ws, headers: list[str], header_fill: PatternFill) -> None:
         cell.border = Border(
             left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=TEAM_END_SIDE
         )
-    ws.row_dimensions[1].height = 25.95
+    ws.row_dimensions[1].height = 28
 
 
 def _autofit_columns(
-    ws, min_widths: list[float], total_rows: int
+    ws, col_count: int, total_rows: int, min_width: float = 11.0
 ) -> None:
-    for col_idx, min_w in enumerate(min_widths, start=1):
-        max_len = min_w
+    for col_idx in range(1, col_count + 1):
+        max_len = min_width
         for row_num in range(1, total_rows + 1):
             val = ws.cell(row=row_num, column=col_idx).value
             if val is not None:
-                max_len = max(max_len, min(float(len(str(val)) + 4), 56.0))
+                max_len = max(max_len, min(float(len(str(val)) + 4), 52.0))
         ws.column_dimensions[get_column_letter(col_idx)].width = max_len
 
 
-def build_excel_report_bytes(
-    db: Session, group_name: str, team_size: int
-) -> bytes:
-    teams = (
-        db.query(Team)
-        .options(joinedload(Team.members))
-        .filter(Team.group_name == group_name, Team.team_size == team_size)
-        .order_by(Team.team_number.asc())
+def _finalize_sheet(ws, col_count: int, total_rows: int) -> None:
+    ws.views.sheetView[0].showGridLines = True
+    ws.freeze_panes = "A2"
+    ws.auto_filter.ref = f"A1:{get_column_letter(col_count)}{max(total_rows, 1)}"
+    _autofit_columns(ws, col_count, max(total_rows, 1))
+
+
+def _apply_hyperlink_if_url(cell) -> None:
+    url_val = str(cell.value or "").strip()
+    if url_val.startswith("http"):
+        cell.hyperlink = url_val
+        cell.font = LINK_FONT
+
+
+def _to_xlsx_bytes(wb: Workbook) -> bytes:
+    buf = BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def build_registered_students_excel_bytes(db: Session) -> bytes:
+    headers = [
+        "S.No",
+        "Batch Number",
+        "Registration Number",
+        "Student Name",
+        "Gender",
+        "Section",
+        "Email Address",
+        "Mobile Number",
+        "Team ID",
+        "Team Leader",
+        "Team Size",
+        "CGPA",
+        "GitHub Profile URL",
+        "LinkedIn Profile URL",
+    ]
+    members = (
+        db.query(TeamMember)
+        .join(Team, TeamMember.team_id == Team.id)
+        .options(
+            joinedload(TeamMember.student),
+            joinedload(TeamMember.team).joinedload(Team.leader),
+        )
+        .order_by(Team.team_number.asc(), TeamMember.member_order.asc())
         .all()
     )
 
-    theme = GROUP_THEMES[group_name]
     wb = Workbook()
     ws = wb.active
-    ws.title = f"{group_name.replace(' ', '_')}_{team_size}_Members"
-    ws.views.sheetView[0].showGridLines = True
+    ws.title = "Registered_Students"
+    _style_header_row(ws, headers)
 
-    _style_header_row(ws, REGISTERED_HEADERS, theme["header"])
-
-    current_row = 2
-    for team_idx, team in enumerate(teams):
-        members_sorted = sorted(team.members, key=lambda m: m.member_order)
-        team_fill = theme["even"] if team_idx % 2 == 0 else theme["odd"]
-        team_start_row = current_row
-        team_end_row = current_row + len(members_sorted) - 1
-
-        for m_idx, member in enumerate(members_sorted):
-            is_first_member = m_idx == 0
-            is_last_member = m_idx == len(members_sorted) - 1
-            student_display = (
-                f"{member.student_name} (Leader)"
-                if member.is_leader
-                else member.student_name
-            )
-            row_values = [
-                team.team_number if is_first_member else None,
-                student_display,
-                member.registration_number,
-                member.mobile_number,
-                member.email,
-                member.gender,
-                float(member.cgpa),
-                member.section,
-                member.github_url,
-                member.linkedin_url,
+    seen_student_ids: set[int] = set()
+    row_num = 2
+    serial = 1
+    for m in members:
+        if m.student_id in seen_student_ids:
+            continue
+        seen_student_ids.add(m.student_id)
+        team = m.team
+        leader_name = team.leader.name if team and team.leader else ""
+        batch_no = m.student.batch_number if m.student else ""
+        ws.append(
+            [
+                serial,
+                batch_no,
+                m.registration_number,
+                m.student_name,
+                m.gender,
+                m.section,
+                m.email,
+                m.mobile_number,
+                team.team_number if team else "",
+                leader_name,
+                team.team_size if team else None,
+                float(m.cgpa),
+                m.github_url,
+                m.linkedin_url,
             ]
-            ws.append(row_values)
-
-            row_font = LEADER_FONT if member.is_leader else MEMBER_FONT
-            bottom_side = TEAM_END_SIDE if is_last_member else THIN_SIDE
-
-            for col_idx in range(1, len(REGISTERED_HEADERS) + 1):
-                cell = ws.cell(row=current_row, column=col_idx)
-                cell.fill = team_fill
-                cell.font = LEADER_FONT if col_idx == 1 else row_font
-                cell.border = Border(
-                    left=THIN_SIDE,
-                    right=THIN_SIDE,
-                    top=THIN_SIDE,
-                    bottom=bottom_side,
-                )
-                if col_idx in (1, 3, 4, 6, 7, 8):
-                    cell.alignment = Alignment(horizontal="center", vertical="center")
-                else:
-                    cell.alignment = Alignment(horizontal="left", vertical="center")
-
-                if col_idx == 7:
-                    cell.number_format = "0.00"
-                elif col_idx in (9, 10):
-                    url_val = str(cell.value or "")
-                    if url_val.startswith("http"):
-                        cell.hyperlink = url_val
-                        cell.font = LINK_FONT
-
-            ws.row_dimensions[current_row].height = 19.95
-            current_row += 1
-
-        # Merge Team Number cell vertically across all member rows of the team
-        if team_end_row > team_start_row:
-            ws.merge_cells(
-                start_row=team_start_row,
-                start_column=1,
-                end_row=team_end_row,
-                end_column=1,
-            )
-        merged_team_cell = ws.cell(row=team_start_row, column=1)
-        merged_team_cell.alignment = Alignment(
-            horizontal="center", vertical="center"
         )
-        merged_team_cell.font = LEADER_FONT
-
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = (
-        f"A1:{get_column_letter(len(REGISTERED_HEADERS))}{max(current_row - 1, 1)}"
-    )
-    _autofit_columns(ws, REGISTERED_MIN_WIDTHS, max(current_row - 1, 1))
-
-    buffer = BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()
-
-
-def _populate_not_registered_sheet(
-    ws, students: list[Student], group_label: str, theme_key: str
-) -> None:
-    theme = GROUP_THEMES[theme_key]
-    ws.views.sheetView[0].showGridLines = True
-    _style_header_row(ws, NOT_REGISTERED_HEADERS, theme["header"])
-
-    current_row = 2
-    for idx, student in enumerate(students, start=1):
-        row_fill = theme["even"] if idx % 2 == 1 else theme["odd"]
-        row_values = [
-            idx,
-            student.name,
-            student.registration_number,
-            student.mobile_number or "",
-            student.email or "",
-            student.gender or "",
-            float(student.cgpa) if student.cgpa is not None else None,
-            student.section or "",
-            group_label,
-            "Not Registered",
-        ]
-        ws.append(row_values)
-
-        for col_idx in range(1, len(NOT_REGISTERED_HEADERS) + 1):
-            cell = ws.cell(row=current_row, column=col_idx)
-            cell.fill = row_fill
-            cell.font = MEMBER_FONT
-            cell.border = Border(
-                left=THIN_SIDE,
-                right=THIN_SIDE,
-                top=THIN_SIDE,
-                bottom=THIN_SIDE,
+        fill = EVEN_ROW_FILL if serial % 2 == 1 else ODD_ROW_FILL
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=row_num, column=col_idx)
+            cell.fill = fill
+            cell.font = LEADER_FONT if m.is_leader and col_idx == 4 else MEMBER_FONT
+            cell.border = CELL_BORDER
+            cell.alignment = Alignment(
+                horizontal="center" if col_idx in (1, 2, 3, 5, 6, 8, 9, 11, 12) else "left",
+                vertical="center",
             )
-            if col_idx in (1, 3, 4, 6, 7, 8, 9, 10):
-                cell.alignment = Alignment(horizontal="center", vertical="center")
-            else:
-                cell.alignment = Alignment(horizontal="left", vertical="center")
-            if col_idx == 7 and cell.value is not None:
+            if col_idx == 12:
                 cell.number_format = "0.00"
+            elif col_idx in (13, 14):
+                _apply_hyperlink_if_url(cell)
+        ws.row_dimensions[row_num].height = 20
+        serial += 1
+        row_num += 1
 
-        ws.row_dimensions[current_row].height = 19.95
-        current_row += 1
-
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = (
-        f"A1:{get_column_letter(len(NOT_REGISTERED_HEADERS))}{max(current_row - 1, 1)}"
-    )
-    _autofit_columns(ws, NOT_REGISTERED_MIN_WIDTHS, max(current_row - 1, 1))
+    _finalize_sheet(ws, len(headers), row_num - 1)
+    return _to_xlsx_bytes(wb)
 
 
 def build_not_registered_students_excel_bytes(db: Session) -> bytes:
+    headers = [
+        "S.No",
+        "Batch Number",
+        "Registration Number",
+        "Student Name",
+        "Gender",
+        "Section",
+        "Registration Status",
+    ]
     unregistered = (
         db.query(Student)
         .outerjoin(TeamMember, TeamMember.student_id == Student.id)
         .filter(TeamMember.id.is_(None))
-        .order_by(Student.registration_number.asc())
+        .order_by(Student.batch_number.asc(), Student.registration_number.asc())
         .all()
     )
 
-    group_a_students: list[Student] = []
-    group_b_students: list[Student] = []
-
-    for s in unregistered:
-        code = resolve_student_group_code(s.group_name, s.section)
-        if code == "A":
-            group_a_students.append(s)
-        elif code == "B":
-            group_b_students.append(s)
-
     wb = Workbook()
-    ws_a = wb.active
-    ws_a.title = "Group A"
-    _populate_not_registered_sheet(ws_a, group_a_students, "Group A", "Group A")
+    ws = wb.active
+    ws.title = "Not_Registered_Students"
+    _style_header_row(ws, headers)
 
-    ws_b = wb.create_sheet(title="Group B")
-    _populate_not_registered_sheet(ws_b, group_b_students, "Group B", "Group B")
+    seen_regs: set[str] = set()
+    row_num = 2
+    serial = 1
+    for s in unregistered:
+        if s.registration_number in seen_regs:
+            continue
+        seen_regs.add(s.registration_number)
+        ws.append(
+            [
+                serial,
+                s.batch_number,
+                s.registration_number,
+                s.name,
+                s.gender or "",
+                s.section or "",
+                "Not Registered",
+            ]
+        )
+        fill = EVEN_ROW_FILL if serial % 2 == 1 else ODD_ROW_FILL
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=row_num, column=col_idx)
+            cell.fill = fill
+            cell.font = MEMBER_FONT
+            cell.border = CELL_BORDER
+            cell.alignment = Alignment(
+                horizontal="left" if col_idx == 4 else "center",
+                vertical="center",
+            )
+        ws.row_dimensions[row_num].height = 20
+        serial += 1
+        row_num += 1
 
-    buffer = BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()
+    _finalize_sheet(ws, len(headers), row_num - 1)
+    return _to_xlsx_bytes(wb)
 
 
-def build_group_status_excel_bytes(
-    db: Session, group_name: str, status_kind: str
-) -> bytes:
-    """Build Group A/B Registered or Not Registered Students Excel workbook."""
-    theme = GROUP_THEMES[group_name]
-    group_code = "A" if group_name == "Group A" else "B"
+def build_team_size_excel_bytes(db: Session, team_size: int) -> bytes:
+    headers = ["Team ID", "Team Leader", "Team Size"]
+    for idx in range(1, team_size + 1):
+        prefix = f"Member {idx}"
+        headers.extend(
+            [
+                f"{prefix} Batch Number",
+                f"{prefix} Registration Number",
+                f"{prefix} Name",
+                f"{prefix} Gender",
+                f"{prefix} Section",
+                f"{prefix} Email",
+                f"{prefix} Mobile Number",
+                f"{prefix} CGPA",
+                f"{prefix} GitHub URL",
+                f"{prefix} LinkedIn URL",
+            ]
+        )
+
+    teams = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.leader),
+        )
+        .filter(Team.team_size == team_size)
+        .order_by(Team.team_number.asc())
+        .all()
+    )
 
     wb = Workbook()
     ws = wb.active
-    sheet_label = "Registered" if status_kind == "registered" else "Not_Registered"
-    ws.title = f"{group_name.replace(' ', '_')}_{sheet_label}"
-    ws.views.sheetView[0].showGridLines = True
+    ws.title = f"{team_size}_Member_Teams"
+    _style_header_row(ws, headers)
 
-    _style_header_row(ws, STATUS_REPORT_HEADERS, theme["header"])
+    row_num = 2
+    for t_idx, team in enumerate(teams, start=1):
+        members_sorted = sorted(team.members, key=lambda m: m.member_order)
+        leader_name = team.leader.name if team.leader else (
+            members_sorted[0].student_name if members_sorted else ""
+        )
+        row_values: list[object] = [team.team_number, leader_name, team.team_size]
+        url_col_indices: list[int] = []
+        cgpa_col_indices: list[int] = []
+
+        for m in members_sorted[:team_size]:
+            base_col = len(row_values) + 1
+            row_values.extend(
+                [
+                    m.student.batch_number if m.student else "",
+                    m.registration_number,
+                    m.student_name,
+                    m.gender,
+                    m.section,
+                    m.email,
+                    m.mobile_number,
+                    float(m.cgpa),
+                    m.github_url,
+                    m.linkedin_url,
+                ]
+            )
+            cgpa_col_indices.append(base_col + 7)
+            url_col_indices.extend([base_col + 8, base_col + 9])
+
+        ws.append(row_values)
+        fill = EVEN_ROW_FILL if t_idx % 2 == 1 else ODD_ROW_FILL
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=row_num, column=col_idx)
+            cell.fill = fill
+            cell.font = LEADER_FONT if col_idx == 1 else MEMBER_FONT
+            cell.border = CELL_BORDER
+            cell.alignment = Alignment(horizontal="center", vertical="center")
+            if col_idx in cgpa_col_indices and cell.value is not None:
+                cell.number_format = "0.00"
+            elif col_idx in url_col_indices:
+                cell.alignment = Alignment(horizontal="left", vertical="center")
+                _apply_hyperlink_if_url(cell)
+        ws.row_dimensions[row_num].height = 21
+        row_num += 1
+
+    _finalize_sheet(ws, len(headers), row_num - 1)
+    return _to_xlsx_bytes(wb)
+
+
+def build_complete_student_database_excel_bytes(db: Session) -> bytes:
+    headers = [
+        "S.No",
+        "Batch Number",
+        "Registration Number",
+        "Student Name",
+        "Gender",
+        "Section",
+        "Date of Birth",
+        "Registration Status",
+    ]
+    students = (
+        db.query(Student)
+        .options(joinedload(Student.team_membership))
+        .order_by(Student.batch_number.asc(), Student.registration_number.asc())
+        .all()
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Complete_Student_Database"
+    _style_header_row(ws, headers)
+
+    row_num = 2
+    for idx, s in enumerate(students, start=1):
+        status_label = "Registered" if s.team_membership is not None else "Not Registered"
+        ws.append(
+            [
+                idx,
+                s.batch_number,
+                s.registration_number,
+                s.name,
+                s.gender or "",
+                s.section or "",
+                s.date_of_birth.strftime("%d/%m/%Y") if s.date_of_birth else "",
+                status_label,
+            ]
+        )
+        fill = EVEN_ROW_FILL if idx % 2 == 1 else ODD_ROW_FILL
+        for col_idx in range(1, len(headers) + 1):
+            cell = ws.cell(row=row_num, column=col_idx)
+            cell.fill = fill
+            cell.font = MEMBER_FONT
+            cell.border = CELL_BORDER
+            cell.alignment = Alignment(
+                horizontal="left" if col_idx == 4 else "center",
+                vertical="center",
+            )
+        ws.row_dimensions[row_num].height = 20
+        row_num += 1
+
+    _finalize_sheet(ws, len(headers), row_num - 1)
+    return _to_xlsx_bytes(wb)
+
+
+def build_complete_team_details_excel_bytes(db: Session) -> bytes:
+    headers = [
+        "Team ID",
+        "Team Leader",
+        "Team Size",
+        "Registration Date",
+        "Member Role",
+        "Batch Number",
+        "Registration Number",
+        "Student Name",
+        "Gender",
+        "Section",
+        "Email Address",
+        "Mobile Number",
+        "CGPA",
+        "GitHub Profile URL",
+        "LinkedIn Profile URL",
+    ]
+    teams = (
+        db.query(Team)
+        .options(
+            joinedload(Team.members).joinedload(TeamMember.student),
+            joinedload(Team.leader),
+        )
+        .order_by(Team.team_number.asc())
+        .all()
+    )
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = "Complete_Team_Details"
+    _style_header_row(ws, headers)
 
     current_row = 2
-    if status_kind == "registered":
-        members = (
-            db.query(TeamMember)
-            .join(Team, TeamMember.team_id == Team.id)
-            .options(joinedload(TeamMember.team).joinedload(Team.leader))
-            .filter(Team.group_name == group_name)
-            .order_by(Team.team_number.asc(), TeamMember.member_order.asc())
-            .all()
-        )
-        for idx, member in enumerate(members, start=1):
-            team = member.team
-            leader_name = team.leader.name if team and team.leader else ""
-            row_fill = theme["even"] if idx % 2 == 1 else theme["odd"]
+    for t_idx, team in enumerate(teams):
+        members_sorted = sorted(team.members, key=lambda m: m.member_order)
+        if not members_sorted:
+            continue
+        fill = EVEN_ROW_FILL if t_idx % 2 == 0 else ODD_ROW_FILL
+        leader_name = team.leader.name if team.leader else members_sorted[0].student_name
+        reg_date = team.submitted_at.strftime("%d/%m/%Y %H:%M") if team.submitted_at else ""
+        team_start_row = current_row
+        team_end_row = current_row + len(members_sorted) - 1
+
+        for m_idx, m in enumerate(members_sorted):
+            is_first = m_idx == 0
+            is_last = m_idx == len(members_sorted) - 1
             ws.append(
                 [
-                    idx,
-                    member.student_name,
-                    member.registration_number,
-                    member.gender,
-                    member.mobile_number,
-                    member.email,
-                    float(member.cgpa) if member.cgpa is not None else None,
-                    group_name,
-                    member.section,
-                    member.linkedin_url,
-                    member.github_url,
-                    team.team_number if team else "",
-                    leader_name,
-                    team.team_size if team else None,
-                    "Registered",
+                    team.team_number if is_first else None,
+                    leader_name if is_first else None,
+                    team.team_size if is_first else None,
+                    reg_date if is_first else None,
+                    "Team Leader" if m.is_leader else f"Member {m.member_order}",
+                    m.student.batch_number if m.student else "",
+                    m.registration_number,
+                    m.student_name,
+                    m.gender,
+                    m.section,
+                    m.email,
+                    m.mobile_number,
+                    float(m.cgpa),
+                    m.github_url,
+                    m.linkedin_url,
                 ]
             )
-            for col_idx in range(1, len(STATUS_REPORT_HEADERS) + 1):
+            bottom_side = TEAM_END_SIDE if is_last else THIN_SIDE
+            for col_idx in range(1, len(headers) + 1):
                 cell = ws.cell(row=current_row, column=col_idx)
-                cell.fill = row_fill
-                cell.font = LEADER_FONT if member.is_leader and col_idx == 2 else MEMBER_FONT
+                cell.fill = fill
+                cell.font = LEADER_FONT if col_idx == 1 or m.is_leader else MEMBER_FONT
                 cell.border = Border(
-                    left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=THIN_SIDE
+                    left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=bottom_side
                 )
-                if col_idx in (1, 3, 4, 5, 7, 8, 9, 12, 14, 15):
-                    cell.alignment = Alignment(horizontal="center", vertical="center")
-                else:
-                    cell.alignment = Alignment(horizontal="left", vertical="center")
-                if col_idx == 7 and cell.value is not None:
+                cell.alignment = Alignment(
+                    horizontal="left" if col_idx in (2, 8, 11, 14, 15) else "center",
+                    vertical="center",
+                )
+                if col_idx == 13:
                     cell.number_format = "0.00"
-                elif col_idx in (10, 11):
-                    url_val = str(cell.value or "")
-                    if url_val.startswith("http"):
-                        cell.hyperlink = url_val
-                        cell.font = LINK_FONT
-            ws.row_dimensions[current_row].height = 19.95
-            current_row += 1
-    else:
-        sections = ("A1", "A2", "A3") if group_code == "A" else ("A4", "A5", "A6")
-        group_values = ("A", "GROUP A") if group_code == "A" else ("B", "GROUP B")
-        unregistered = (
-            db.query(Student)
-            .outerjoin(TeamMember, TeamMember.student_id == Student.id)
-            .filter(TeamMember.id.is_(None))
-            .filter(
-                or_(
-                    func.upper(func.trim(func.coalesce(Student.group_name, ""))).in_(
-                        group_values
-                    ),
-                    func.upper(func.trim(func.coalesce(Student.section, ""))).in_(
-                        sections
-                    ),
-                )
-            )
-            .order_by(Student.registration_number.asc())
-            .all()
-        )
-        for idx, student in enumerate(unregistered, start=1):
-            row_fill = theme["even"] if idx % 2 == 1 else theme["odd"]
-            ws.append(
-                [
-                    idx,
-                    student.name,
-                    student.registration_number,
-                    student.gender or "",
-                    student.mobile_number or "",
-                    student.email or "",
-                    float(student.cgpa) if student.cgpa is not None else None,
-                    group_name,
-                    student.section or "",
-                    "",
-                    "",
-                    "—",
-                    "—",
-                    "—",
-                    "Not Registered",
-                ]
-            )
-            for col_idx in range(1, len(STATUS_REPORT_HEADERS) + 1):
-                cell = ws.cell(row=current_row, column=col_idx)
-                cell.fill = row_fill
-                cell.font = MEMBER_FONT
-                cell.border = Border(
-                    left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=THIN_SIDE
-                )
-                if col_idx in (1, 3, 4, 5, 7, 8, 9, 12, 13, 14, 15):
-                    cell.alignment = Alignment(horizontal="center", vertical="center")
-                else:
-                    cell.alignment = Alignment(horizontal="left", vertical="center")
-                if col_idx == 7 and cell.value is not None:
-                    cell.number_format = "0.00"
-            ws.row_dimensions[current_row].height = 19.95
+                elif col_idx in (14, 15):
+                    _apply_hyperlink_if_url(cell)
+            ws.row_dimensions[current_row].height = 20
             current_row += 1
 
-    ws.freeze_panes = "A2"
-    ws.auto_filter.ref = (
-        f"A1:{get_column_letter(len(STATUS_REPORT_HEADERS))}{max(current_row - 1, 1)}"
-    )
-    _autofit_columns(ws, STATUS_REPORT_MIN_WIDTHS, max(current_row - 1, 1))
+        if team_end_row > team_start_row:
+            for merge_col in (1, 2, 3, 4):
+                ws.merge_cells(
+                    start_row=team_start_row,
+                    start_column=merge_col,
+                    end_row=team_end_row,
+                    end_column=merge_col,
+                )
+                c = ws.cell(row=team_start_row, column=merge_col)
+                c.alignment = Alignment(horizontal="center", vertical="center")
+                c.font = LEADER_FONT
 
-    buffer = BytesIO()
-    wb.save(buffer)
-    return buffer.getvalue()
+    _finalize_sheet(ws, len(headers), current_row - 1)
+    return _to_xlsx_bytes(wb)
+
+
+REPORT_BUILDERS = {
+    "Registered_Students.xlsx": build_registered_students_excel_bytes,
+    "Not_Registered_Students.xlsx": build_not_registered_students_excel_bytes,
+    "Two_Member_Teams.xlsx": lambda db: build_team_size_excel_bytes(db, 2),
+    "Three_Member_Teams.xlsx": lambda db: build_team_size_excel_bytes(db, 3),
+    "Four_Member_Teams.xlsx": lambda db: build_team_size_excel_bytes(db, 4),
+    "Complete_Student_Database.xlsx": build_complete_student_database_excel_bytes,
+    "Complete_Team_Details.xlsx": build_complete_team_details_excel_bytes,
+}
+
+
+def build_report_bytes(db: Session, report_name: str) -> bytes:
+    builder = REPORT_BUILDERS.get(report_name)
+    if builder is None:
+        raise ValueError(f"Unknown report '{report_name}'.")
+    return builder(db)
 
 
 def build_all_reports_zip(db: Session) -> bytes:
     zip_buffer = BytesIO()
     with zipfile.ZipFile(zip_buffer, mode="w", compression=zipfile.ZIP_DEFLATED) as zf:
-        for filename, (group_name, team_size) in REPORT_SPECS.items():
-            xlsx_bytes = build_excel_report_bytes(db, group_name, team_size)
-            zf.writestr(filename, xlsx_bytes)
-        for filename, (group_name, status_kind) in STATUS_REPORT_SPECS.items():
-            xlsx_bytes = build_group_status_excel_bytes(db, group_name, status_kind)
-            zf.writestr(filename, xlsx_bytes)
-        zf.writestr(
-            NOT_REGISTERED_REPORT_NAME,
-            build_not_registered_students_excel_bytes(db),
-        )
+        for filename in REPORT_FILENAMES:
+            zf.writestr(filename, build_report_bytes(db, filename))
     return zip_buffer.getvalue()
