@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
@@ -73,8 +73,23 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
+class ProductionCORSMiddleware(CORSMiddleware):
+    """Ensure valid CORS preflight OPTIONS requests respond with HTTP 204."""
+
+    def preflight_response(self, request_headers):
+        response = super().preflight_response(request_headers)
+        if response.status_code == 200:
+            headers = {
+                k: v
+                for k, v in response.headers.items()
+                if k.lower() not in ("content-length", "content-type")
+            }
+            return Response(status_code=204, headers=headers)
+        return response
+
+
 app.add_middleware(
-    CORSMiddleware,
+    ProductionCORSMiddleware,
     allow_origins=settings.cors_origins_list,
     allow_origin_regex=settings.CORS_ORIGIN_REGEX.strip() or None,
     allow_credentials=True,

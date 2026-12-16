@@ -134,7 +134,7 @@ def check_rate_limit(
     max_requests: int,
     window_seconds: int,
 ) -> None:
-    if not settings.RATE_LIMIT_ENABLED:
+    if request.method == "OPTIONS" or not settings.RATE_LIMIT_ENABLED:
         return
 
     client_ip = _extract_client_ip(request)

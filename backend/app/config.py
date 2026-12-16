@@ -44,8 +44,10 @@ class Settings(BaseSettings):
     AUTO_SEED_ON_STARTUP: bool = True
     COOKIE_SECURE: bool = False
     COOKIE_SAMESITE: str = ""
+    CLIENT_URL: str = ""
     FRONTEND_URL: str = ""
-    CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173"
+    CORS_ORIGIN: str = ""
+    CORS_ORIGINS: str = ""
     CORS_ALLOWED_ORIGINS: str = ""
     CORS_ORIGIN_REGEX: str = ""
 
@@ -161,15 +163,26 @@ class Settings(BaseSettings):
 
     @property
     def cors_origins_list(self) -> List[str]:
-        raw_items = list(self.CORS_ORIGINS.split(","))
-        if self.CORS_ALLOWED_ORIGINS.strip():
-            raw_items.extend(self.CORS_ALLOWED_ORIGINS.split(","))
-        if self.FRONTEND_URL.strip():
-            raw_items.append(self.FRONTEND_URL.strip())
+        raw_items: list[str] = []
+        for source in (
+            self.CORS_ORIGIN,
+            self.CORS_ORIGINS,
+            self.CORS_ALLOWED_ORIGINS,
+            self.CLIENT_URL,
+            self.FRONTEND_URL,
+        ):
+            if source.strip():
+                raw_items.extend(source.split(","))
+
+        if self.is_production:
+            raw_items.append("https://rgmcseassignment.up.railway.app")
+        elif not raw_items:
+            raw_items.extend(["http://localhost:5173", "http://127.0.0.1:5173"])
+
         seen: list[str] = []
         for item in raw_items:
             normalized = item.strip().rstrip("/")
-            if not normalized:
+            if not normalized or normalized == "*":
                 continue
             if "://" not in normalized:
                 scheme = (
@@ -178,6 +191,11 @@ class Settings(BaseSettings):
                     else "https://"
                 )
                 normalized = f"{scheme}{normalized}"
+            if self.is_production and (
+                "://localhost" in normalized.lower()
+                or "://127.0.0.1" in normalized.lower()
+            ):
+                continue
             if normalized not in seen:
                 seen.append(normalized)
         return seen
