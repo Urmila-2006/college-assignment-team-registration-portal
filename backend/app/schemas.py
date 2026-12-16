@@ -6,14 +6,15 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.services.validation import (
-    CONFIRMATION_STATEMENT,
     DOB_REGEX,
     GITHUB_REGEX,
     LINKEDIN_REGEX,
     MOBILE_REGEX,
     REG_NO_REGEX,
+    TERMS_VERSION,
     VALID_GENDERS,
     VALID_SECTIONS,
+    build_terms_confirmation_text,
     is_valid_github_profile_url,
     is_valid_linkedin_profile_url,
     normalize_github_url,
@@ -201,6 +202,7 @@ class TeamSubmitRequest(BaseModel):
     team_size: int = Field(..., ge=2, le=4)
     members: list[TeamMemberInput]
     terms_accepted: bool
+    terms_version: str | None = None
     confirmation_text: str | None = None
 
     @model_validator(mode="after")
@@ -211,14 +213,22 @@ class TeamSubmitRequest(BaseModel):
             )
         if self.terms_accepted is not True:
             raise ValueError(
-                "Please accept the Terms & Conditions before proceeding to submit your team registration."
+                "Please accept the Terms & Conditions applicable to your selected team size before proceeding."
             )
         if (
-            self.confirmation_text is not None
-            and self.confirmation_text.strip() != CONFIRMATION_STATEMENT
+            self.terms_version is not None
+            and self.terms_version.strip() != TERMS_VERSION
         ):
             raise ValueError(
-                "Terms & Conditions confirmation declaration does not match required policy."
+                "Terms & Conditions version is outdated. Please review and accept the current terms."
+            )
+        expected_confirmation = build_terms_confirmation_text(self.team_size)
+        if (
+            self.confirmation_text is not None
+            and self.confirmation_text.strip() != expected_confirmation
+        ):
+            raise ValueError(
+                "Terms & Conditions acceptance does not match the selected team size. Please review and accept again."
             )
         reg_numbers = [m.registration_number for m in self.members]
         if len(set(reg_numbers)) != len(reg_numbers):
@@ -383,7 +393,7 @@ class AdminStudentCreateRequest(BaseModel):
     @classmethod
     def validate_dob(cls, v: str) -> str:
         if not DOB_REGEX.match(v.strip()):
-            raise ValueError("Date of birth must be in DD-MM-YYYY format.")
+            raise ValueError("Date of birth must be in DD/MM/YYYY format.")
         parse_dob_ddmmyyyy(v.strip())
         return v.strip()
 

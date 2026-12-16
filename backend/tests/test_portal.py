@@ -13,6 +13,7 @@ from app.config import get_settings
 from app.database import Base, get_db
 from app.main import app
 from app.seed import ensure_seed_data
+from app.services.validation import TERMS_VERSION, build_terms_confirmation_text
 
 TEST_DB_URL = os.environ.get("TEST_DATABASE_URL")
 
@@ -134,6 +135,23 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
         json={"registration_number": "24091A0501", "password": "01-01-2000"},
     )
     assert wrong_dob.status_code == 401
+
+    # Student can also log in using DD/MM/YYYY format; invalid/future DOBs rejected
+    slash_login = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A0501", "password": "15/08/2006"},
+    )
+    assert slash_login.status_code == 200
+    invalid_cal_login = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A0501", "password": "31/02/2005"},
+    )
+    assert invalid_cal_login.status_code == 401
+    future_dob_login = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A0501", "password": "01/01/2099"},
+    )
+    assert future_dob_login.status_code == 401
 
     leader_token = _student_login(client, "24091A0501", "15-08-2006")
 
@@ -267,6 +285,39 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
         },
     )
     assert missing_terms_submit.status_code == 422
+
+    # Reject outdated or wrong-team-size terms acceptance reuse
+    mismatched_terms_submit = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {leader_token}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "terms_version": TERMS_VERSION,
+            "confirmation_text": build_terms_confirmation_text(3),
+            "members": [
+                {
+                    "registration_number": "24091A0501",
+                    "mobile_number": "9876543210",
+                    "email": "aarav@college.edu",
+                    "cgpa": 8.8,
+                    "section": "A1",
+                    "github_url": "https://github.com/aaravsharma",
+                    "linkedin_url": "https://www.linkedin.com/in/aarav-sharma",
+                },
+                {
+                    "registration_number": "24091A0502",
+                    "mobile_number": "9876543211",
+                    "email": "diya@college.edu",
+                    "cgpa": 9.0,
+                    "section": "A2",
+                    "github_url": "https://github.com/diyareddy",
+                    "linkedin_url": "https://www.linkedin.com/in/diya-reddy",
+                },
+            ],
+        },
+    )
+    assert mismatched_terms_submit.status_code == 422
 
     # Reject invalid team size (1 member)
     invalid_size_submit = client.post(

@@ -33,7 +33,7 @@ GROUP_DISPLAY_TO_CODE: dict[str, str] = {
 VALID_GENDERS = ("Male", "Female")
 VALID_SECTIONS = ("A1", "A2", "A3", "A4", "A5", "A6")
 
-DOB_REGEX = re.compile(r"^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-(\d{4})$")
+DOB_REGEX = re.compile(r"^(0[1-9]|[12][0-9]|3[01])[/-](0[1-9]|1[0-2])[/-](\d{4})$")
 REG_NO_REGEX = re.compile(r"^[A-Z0-9]{4,32}$")
 MOBILE_REGEX = re.compile(r"^[6-9]\d{9}$")
 GITHUB_REGEX = re.compile(
@@ -70,14 +70,59 @@ LINKEDIN_REGEX = re.compile(
     r"^https?://([a-z]{2,3}\.)?linkedin\.com/in/[A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9]/?$"
 )
 
-CONFIRMATION_STATEMENT = (
-    "I have carefully read and understood all the Assignment Team Formation Rules, "
-    "Expected Outcomes, and Additional Opportunities mentioned above. I confirm that "
-    "all the information entered for my team is accurate and that every team member "
-    "agrees to these rules. I understand that each student can register in only one "
-    "team and that no changes to team members or team composition will be permitted "
-    "after registration. I take responsibility for submitting the correct team details."
+TERMS_VERSION = "v2.0-team-size"
+ADDITIONAL_OPPORTUNITY_TEXT = (
+    "All teams may also publish a Book Chapter, depending entirely on their mentor's guidance and approval."
 )
+TERMS_ACCEPTANCE_DECLARATION = (
+    "I have read and understood the team development requirements and additional opportunity "
+    "applicable to my selected team size. I agree to follow these requirements."
+)
+TEAM_SIZE_TERMS: dict[int, dict[str, str | None]] = {
+    2: {
+        "team_development": "Design and develop an application and deploy it successfully.",
+        "product_development": None,
+        "additional_opportunity": ADDITIONAL_OPPORTUNITY_TEXT,
+    },
+    3: {
+        "team_development": (
+            "Design, develop, and deploy an application, and also work towards obtaining a patent."
+        ),
+        "product_development": (
+            "Transform the developed application into an industry-ready product."
+        ),
+        "additional_opportunity": ADDITIONAL_OPPORTUNITY_TEXT,
+    },
+    4: {
+        "team_development": (
+            "Design, develop, and deploy an application, and prepare a research publication paper."
+        ),
+        "product_development": None,
+        "additional_opportunity": ADDITIONAL_OPPORTUNITY_TEXT,
+    },
+}
+
+
+def get_terms_for_team_size(team_size: int) -> dict[str, str | None]:
+    terms = TEAM_SIZE_TERMS.get(team_size)
+    if terms is None:
+        raise ValueError("Please select a valid team size (2, 3, or 4 members).")
+    return terms
+
+
+def build_terms_confirmation_text(team_size: int) -> str:
+    terms = get_terms_for_team_size(team_size)
+    parts = [
+        f"[Team Size: {team_size} | Terms Version: {TERMS_VERSION}]",
+        f"Team Development Requirements: {terms['team_development']}",
+    ]
+    if terms.get("product_development"):
+        parts.append(
+            f"Additional Product Development Requirement: {terms['product_development']}"
+        )
+    parts.append(f"Additional Opportunity: {terms['additional_opportunity']}")
+    parts.append(f"Acceptance: {TERMS_ACCEPTANCE_DECLARATION}")
+    return " ".join(parts)
 
 
 def normalize_reg_no(value: str) -> str:
@@ -166,11 +211,15 @@ def resolve_student_group_code(
 def parse_dob_ddmmyyyy(value: str) -> date:
     raw = value.strip()
     if not DOB_REGEX.match(raw):
-        raise ValueError("Date of birth must be in DD-MM-YYYY format.")
+        raise ValueError("Date of birth must be in DD/MM/YYYY format.")
+    fmt = "%d/%m/%Y" if "/" in raw else "%d-%m-%Y"
     try:
-        return datetime.strptime(raw, "%d-%m-%Y").date()
+        parsed = datetime.strptime(raw, fmt).date()
     except ValueError as exc:
-        raise ValueError("Invalid calendar date in DD-MM-YYYY format.") from exc
+        raise ValueError("Invalid calendar date. Please enter a valid DD/MM/YYYY date.") from exc
+    if parsed > date.today():
+        raise ValueError("Date of birth cannot be in the future.")
+    return parsed
 
 
 def parse_flexible_dob(value: str | date | datetime) -> date:

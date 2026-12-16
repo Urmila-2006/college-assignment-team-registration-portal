@@ -1,32 +1,59 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { emptyMemberDraft } from '../services/validation'
+import { TERMS_VERSION, emptyMemberDraft } from '../services/validation'
 import { useAuth } from './AuthContext'
 
 const TeamDraftContext = createContext(null)
 const STORAGE_KEY_PREFIX = 'college_team_draft_'
 
+const EMPTY_TERMS_STATE = {
+  accepted: false,
+  teamSize: null,
+  version: null,
+}
+
 export function TeamDraftProvider({ children }) {
   const { user } = useAuth()
   const [rulesAccepted, setRulesAccepted] = useState(false)
-  const [termsAccepted, setTermsAccepted] = useState(false)
+  const [termsState, setTermsState] = useState(EMPTY_TERMS_STATE)
   const [teamSize, setTeamSizeState] = useState(2)
   const [members, setMembers] = useState([emptyMemberDraft(), emptyMemberDraft()])
   const [leaderProfile, setLeaderProfile] = useState(null)
   const [submittedTeam, setSubmittedTeam] = useState(null)
+
+  const termsAccepted = Boolean(
+    termsState.accepted &&
+      termsState.teamSize === teamSize &&
+      termsState.version === TERMS_VERSION
+  )
+
+  const setTermsAccepted = useCallback(
+    (checked) => {
+      if (checked && [2, 3, 4].includes(Number(teamSize))) {
+        setTermsState({
+          accepted: true,
+          teamSize: Number(teamSize),
+          version: TERMS_VERSION,
+        })
+      } else {
+        setTermsState(EMPTY_TERMS_STATE)
+      }
+    },
+    [teamSize]
+  )
 
   const storageKey = user?.role === 'student' ? `${STORAGE_KEY_PREFIX}${user.identifier}` : null
 
   useEffect(() => {
     if (!storageKey) {
       setRulesAccepted(false)
-      setTermsAccepted(false)
+      setTermsState(EMPTY_TERMS_STATE)
       setTeamSizeState(2)
       setMembers([emptyMemberDraft(), emptyMemberDraft()])
       setLeaderProfile(null)
       setSubmittedTeam(null)
       return
     }
-    setTermsAccepted(false)
+    setTermsState(EMPTY_TERMS_STATE)
     try {
       const saved = sessionStorage.getItem(storageKey)
       if (saved) {
@@ -94,7 +121,7 @@ export function TeamDraftProvider({ children }) {
   const setTeamSize = useCallback((newSize) => {
     const size = Number(newSize)
     if (![2, 3, 4].includes(size)) return
-    setTermsAccepted(false)
+    setTermsState(EMPTY_TERMS_STATE)
     setTeamSizeState(size)
     setMembers((prev) => {
       if (prev.length === size) return prev
@@ -108,7 +135,7 @@ export function TeamDraftProvider({ children }) {
   }, [])
 
   const updateMember = useCallback((index, patch) => {
-    setTermsAccepted(false)
+    setTermsState(EMPTY_TERMS_STATE)
     setMembers((prev) =>
       prev.map((m, i) => (i === index ? { ...m, ...patch } : m))
     )
@@ -119,7 +146,7 @@ export function TeamDraftProvider({ children }) {
       sessionStorage.removeItem(storageKey)
     }
     setRulesAccepted(false)
-    setTermsAccepted(false)
+    setTermsState(EMPTY_TERMS_STATE)
     setTeamSizeState(2)
     setMembers([emptyMemberDraft(), emptyMemberDraft()])
   }, [storageKey])
@@ -130,6 +157,8 @@ export function TeamDraftProvider({ children }) {
         rulesAccepted,
         setRulesAccepted,
         termsAccepted,
+        acceptedTeamSize: termsState.teamSize,
+        acceptedTermsVersion: termsState.version,
         setTermsAccepted,
         teamSize,
         setTeamSize,

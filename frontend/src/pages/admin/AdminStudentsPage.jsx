@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Plus, Search, UserPlus } from 'lucide-react'
 import { api } from '../../services/api'
-import { ALL_SECTIONS } from '../../services/validation'
+import { ALL_SECTIONS, validateDobValue } from '../../services/validation'
 import AlertBanner from '../../components/AlertBanner'
+import DobInput from '../../components/DobInput'
 import { TableSkeleton } from '../../components/Skeletons'
 
 export default function AdminStudentsPage() {
@@ -77,6 +78,11 @@ export default function AdminStudentsPage() {
     e.preventDefault()
     setAddError('')
     setAddSuccess('')
+    const dobCheck = validateDobValue(formState.date_of_birth)
+    if (!dobCheck.valid) {
+      setAddError(dobCheck.error)
+      return
+    }
     setAdding(true)
 
     try {
@@ -190,18 +196,17 @@ export default function AdminStudentsPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-semibold uppercase text-slate-600 mb-1">
-                Date of Birth (DD-MM-YYYY) *
-              </label>
-              <input
-                type="text"
-                required
+              <DobInput
+                id="admin-student-dob"
+                name="admin_student_dob"
+                label="Date of Birth *"
+                placeholder="DD/MM/YYYY"
                 value={formState.date_of_birth}
-                onChange={(e) =>
-                  setFormState({ ...formState, date_of_birth: e.target.value })
+                labelClassName="block text-xs font-semibold uppercase text-slate-600 mb-1"
+                className="w-full rounded-lg border border-slate-300 px-3 py-2 pr-9 text-sm"
+                onChange={(formattedDob) =>
+                  setFormState({ ...formState, date_of_birth: formattedDob })
                 }
-                placeholder="15-08-2006"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
 

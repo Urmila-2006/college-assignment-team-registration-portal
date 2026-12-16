@@ -1,7 +1,6 @@
 import { useState } from 'react'
-import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { Navigate, useNavigate } from 'react-router-dom'
 import {
-  CheckCircle2,
   Edit3,
   ExternalLink,
   Lock,
@@ -11,13 +10,15 @@ import { api } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { useTeamDraft } from '../../context/TeamDraftContext'
 import {
-  CONFIRMATION_STATEMENT,
+  TERMS_VERSION,
+  buildTermsConfirmationText,
   getGroupForSection,
   normalizeName,
   normalizeRegNo,
   validateTeamDraft,
 } from '../../services/validation'
 import StepProgress from '../../components/StepProgress'
+import DynamicTermsSection from '../../components/DynamicTermsSection'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
 
@@ -27,6 +28,8 @@ export default function TeamReviewPage() {
     teamSize,
     members,
     termsAccepted,
+    acceptedTeamSize,
+    acceptedTermsVersion,
     setSubmittedTeam,
     clearDraft,
   } = useTeamDraft()
@@ -34,12 +37,17 @@ export default function TeamReviewPage() {
 
   const activeMembers = members.slice(0, teamSize)
   const validation = validateTeamDraft(activeMembers, teamSize)
+  const hasValidTermsAcceptance = Boolean(
+    termsAccepted &&
+      acceptedTeamSize === teamSize &&
+      acceptedTermsVersion === TERMS_VERSION
+  )
 
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
 
-  if (!validation.isValid || !termsAccepted) {
+  if (!validation.isValid || !hasValidTermsAcceptance) {
     return <Navigate to="/register/members" replace />
   }
 
@@ -54,8 +62,8 @@ export default function TeamReviewPage() {
   const sectionsSummary = [...new Set(activeMembers.map((m) => m.section))].join(', ')
 
   const handleFinalSubmit = async () => {
-    if (!termsAccepted) {
-      setSubmitError('Please accept the Terms & Conditions before submitting.')
+    if (!hasValidTermsAcceptance) {
+      setSubmitError('Please review and accept the Terms & Conditions for your selected team size.')
       return
     }
     setSubmitting(true)
@@ -63,8 +71,9 @@ export default function TeamReviewPage() {
     try {
       const payload = {
         team_size: teamSize,
-        terms_accepted: Boolean(termsAccepted),
-        confirmation_text: CONFIRMATION_STATEMENT,
+        terms_accepted: true,
+        terms_version: TERMS_VERSION,
+        confirmation_text: buildTermsConfirmationText(teamSize),
         members: activeMembers.map((m) => ({
           student_name: normalizeName(m.student_name),
           registration_number: normalizeRegNo(m.registration_number),
@@ -231,25 +240,14 @@ export default function TeamReviewPage() {
             </div>
           </div>
 
-          {/* Accepted Declaration Summary */}
-          <div className="mt-8 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 space-y-3">
-            <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="flex items-center gap-2 text-emerald-900 font-bold text-sm">
-                <CheckCircle2 className="h-4 w-4 text-emerald-700" />
-                Terms &amp; Conditions Accepted
-              </div>
-              <Link
-                to="/register/terms"
-                className="text-xs font-bold text-[#010D47] hover:text-[#FF6600] underline"
-              >
-                View Full Terms &amp; Conditions →
-              </Link>
-            </div>
-
-            <p className="text-xs sm:text-sm font-medium text-[#010D47] leading-relaxed">
-              &ldquo;{CONFIRMATION_STATEMENT}&rdquo;
-            </p>
-            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+          {/* Accepted Dynamic Terms & Conditions Summary */}
+          <div className="mt-8 space-y-3">
+            <DynamicTermsSection
+              teamSize={teamSize}
+              accepted
+              showCheckbox={false}
+            />
+            <p className="inline-flex items-center gap-1.5 px-1 text-xs font-semibold text-slate-600">
               <Lock className="h-3.5 w-3.5 text-[#FF6600]" />
               Once submitted, team details are permanently locked and cannot be edited.
             </p>
@@ -267,7 +265,7 @@ export default function TeamReviewPage() {
 
             <button
               type="button"
-              disabled={!termsAccepted || submitting}
+              disabled={!hasValidTermsAcceptance || submitting}
               onClick={() => setConfirmDialogOpen(true)}
               className="btn-primary py-3 px-7 disabled:bg-slate-300 disabled:text-slate-500"
             >

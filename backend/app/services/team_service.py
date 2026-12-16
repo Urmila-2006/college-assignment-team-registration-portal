@@ -31,10 +31,9 @@ from app.schemas import (
     VerifyMemberResponse,
 )
 from app.services.validation import (
-    CONFIRMATION_STATEMENT,
     GROUP_PREFIXES,
+    build_terms_confirmation_text,
     get_group_for_section,
-    names_match,
     resolve_student_group_display,
 )
 
@@ -374,7 +373,7 @@ def submit_team(
                 team_id=team.id,
                 leader_student_id=leader.id,
                 accepted=True,
-                confirmation_text=CONFIRMATION_STATEMENT,
+                confirmation_text=build_terms_confirmation_text(req.team_size),
                 ip_address=client_ip,
             )
         )

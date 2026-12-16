@@ -58,16 +58,16 @@ def student_login(
     if not DOB_REGEX.match(dob_input):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Enter your Date of Birth in DD-MM-YYYY format.",
+            detail="Enter your Date of Birth in DD/MM/YYYY format.",
         )
 
     try:
         parsed_dob = parse_dob_ddmmyyyy(dob_input)
-    except ValueError:
+    except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid calendar date. Enter Date of Birth in DD-MM-YYYY format.",
-        )
+            detail=str(exc),
+        ) from exc
 
     if parsed_dob != student.date_of_birth:
         raise HTTPException(

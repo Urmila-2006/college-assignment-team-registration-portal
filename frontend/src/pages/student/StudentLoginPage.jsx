@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { GraduationCap, Lock, UserCheck, ArrowRight } from 'lucide-react'
+import { GraduationCap, UserCheck, ArrowRight } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
+import { validateDobValue } from '../../services/validation'
 import AlertBanner from '../../components/AlertBanner'
+import DobInput from '../../components/DobInput'
 
 export default function StudentLoginPage() {
   const { user, loginStudent } = useAuth()
@@ -22,13 +24,23 @@ export default function StudentLoginPage() {
     }
   }, [user, navigate])
 
+  const [dobError, setDobError] = useState('')
+
   const handleSubmit = async (e) => {
     e.preventDefault()
     setError('')
+    setDobError('')
 
     const reg = registrationNumber.trim().toUpperCase()
     if (!reg || !password) {
       setError('Please enter both your College Registration Number and Date of Birth.')
+      return
+    }
+
+    const dobValidation = validateDobValue(password)
+    if (!dobValidation.valid) {
+      setDobError(dobValidation.error)
+      setError(dobValidation.error)
       return
     }
 
@@ -78,11 +90,11 @@ export default function StudentLoginPage() {
                 </code>
                 ) and your Date of Birth in{' '}
                 <code className="rounded bg-[#010A38] border border-[#00FFFF]/30 px-1.5 py-0.5 font-mono text-xs text-[#00FFFF]">
-                  DD-MM-YYYY
+                  DD/MM/YYYY
                 </code>{' '}
                 format (e.g.{' '}
                 <code className="rounded bg-[#010A38] border border-[#00FFFF]/30 px-1.5 py-0.5 font-mono text-xs text-[#00FFFF]">
-                  15-08-2006
+                  08/05/2005
                 </code>
                 ).
               </p>
@@ -95,7 +107,7 @@ export default function StudentLoginPage() {
           <div className="mb-6">
             <h2 className="text-2xl font-extrabold text-[#010D47]">Student Login</h2>
             <p className="mt-1 text-sm text-slate-500">
-              Enter your college registration number and Date of Birth (DD-MM-YYYY) to continue.
+              Enter your college registration number and Date of Birth (DD/MM/YYYY) to continue.
             </p>
           </div>
 
@@ -129,29 +141,18 @@ export default function StudentLoginPage() {
               />
             </div>
 
-            <div>
-              <label
-                htmlFor="password"
-                className="block text-xs font-bold uppercase tracking-wide text-[#010D47] mb-1.5"
-              >
-                Password (Date of Birth in DD-MM-YYYY)
-              </label>
-              <div className="relative">
-                <input
-                  id="password"
-                  name="student_dob_credential"
-                  type="password"
-                  autoComplete="new-password"
-                  data-lpignore="true"
-                  data-form-type="other"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="DD-MM-YYYY (e.g., 15-08-2006)"
-                  className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 pr-10 text-sm text-[#010D47] placeholder:text-slate-400 focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
-                />
-                <Lock className="h-4 w-4 text-slate-400 absolute right-3.5 top-3" />
-              </div>
-            </div>
+            <DobInput
+              id="dob"
+              name="student_dob_credential"
+              label="Date of Birth *"
+              placeholder="DD/MM/YYYY"
+              value={password}
+              externalError={dobError}
+              onChange={(formattedDob) => {
+                setPassword(formattedDob)
+                if (dobError) setDobError('')
+              }}
+            />
 
             <button
               type="submit"

@@ -1,16 +1,14 @@
 import { useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { AlertCircle, ArrowLeft, ArrowRight, FileCheck2, Users } from 'lucide-react'
+import { useNavigate } from 'react-router-dom'
+import { ArrowLeft, ArrowRight, Users } from 'lucide-react'
 import { api } from '../../services/api'
 import { useTeamDraft } from '../../context/TeamDraftContext'
-import { CONFIRMATION_STATEMENT, validateTeamDraft } from '../../services/validation'
+import { validateTeamDraft } from '../../services/validation'
 import StepProgress from '../../components/StepProgress'
 import StudentDetailFormCard from '../../components/StudentDetailFormCard'
+import DynamicTermsSection from '../../components/DynamicTermsSection'
 import AlertBanner from '../../components/AlertBanner'
 import { TeamMembersSkeleton } from '../../components/Skeletons'
-
-const TERMS_REQUIRED_MESSAGE =
-  'Please accept the Terms & Conditions before proceeding to review your team details.'
 
 export default function TeamMembersPage() {
   const {
@@ -58,13 +56,17 @@ export default function TeamMembersPage() {
 
   const handleTermsChange = (checked) => {
     setTermsAccepted(checked)
-    setTermsError(checked ? '' : TERMS_REQUIRED_MESSAGE)
+    if (checked) {
+      setTermsError('')
+    }
   }
 
   const handleReviewProceed = (e) => {
     e.preventDefault()
     if (!termsAccepted) {
-      setTermsError(TERMS_REQUIRED_MESSAGE)
+      setTermsError(
+        'Please agree to the team development requirements and additional opportunity to continue.'
+      )
       return
     }
     const result = validateTeamDraft(activeMembers, teamSize)
@@ -116,6 +118,7 @@ export default function TeamMembersPage() {
                 setTeamSize(Number(e.target.value))
                 setMemberErrors([])
                 setTeamErrors([])
+                setTermsError('')
               }}
               className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-semibold text-[#010D47] focus:border-[#010D47] focus:outline-none"
             >
@@ -150,47 +153,14 @@ export default function TeamMembersPage() {
           ))}
         </div>
 
-        {/* Mandatory Terms & Conditions Acceptance before Review */}
-        <section className="rounded-2xl border border-[#FF6600]/35 bg-white p-5 sm:p-6 shadow-xs space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-            <div className="flex items-center gap-2 text-[#010D47] font-bold text-sm sm:text-base">
-              <FileCheck2 className="h-5 w-5 text-[#FF6600] shrink-0" />
-              Terms &amp; Conditions Acceptance *
-            </div>
-            <Link
-              to="/register/terms"
-              className="text-xs font-bold text-[#010D47] hover:text-[#FF6600] underline"
-            >
-              Read Full Terms &amp; Conditions →
-            </Link>
-          </div>
-
-          <label
-            htmlFor="terms-accept-checkbox"
-            className="flex items-start gap-3 rounded-xl border border-slate-200 bg-[#F5F7FC] p-4 cursor-pointer select-none"
-          >
-            <input
-              id="terms-accept-checkbox"
-              type="checkbox"
-              checked={Boolean(termsAccepted)}
-              onChange={(e) => handleTermsChange(e.target.checked)}
-              className="mt-1 h-4 w-4 rounded border-slate-300 text-[#FF6600] focus:ring-[#FF6600] shrink-0 cursor-pointer"
-            />
-            <span className="text-sm font-medium text-[#010D47] leading-relaxed">
-              {CONFIRMATION_STATEMENT}
-            </span>
-          </label>
-
-          {(!termsAccepted || termsError) && (
-            <div
-              role="alert"
-              className="flex items-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-2.5 text-xs sm:text-sm font-medium text-amber-900"
-            >
-              <AlertCircle className="h-4 w-4 text-[#FF6600] shrink-0" />
-              <span>{termsError || TERMS_REQUIRED_MESSAGE}</span>
-            </div>
-          )}
-        </section>
+        {/* Dynamic Team-Size-Based Terms & Conditions */}
+        <DynamicTermsSection
+          teamSize={teamSize}
+          accepted={termsAccepted}
+          onAcceptChange={handleTermsChange}
+          showCheckbox
+          error={termsError}
+        />
 
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-5">
           <button
@@ -202,20 +172,14 @@ export default function TeamMembersPage() {
             Change Team Size
           </button>
 
-          <div
-            onClick={() => {
-              if (!termsAccepted) setTermsError(TERMS_REQUIRED_MESSAGE)
-            }}
+          <button
+            type="submit"
+            disabled={!termsAccepted}
+            className="btn-primary py-3 px-6 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
           >
-            <button
-              type="submit"
-              disabled={!termsAccepted}
-              className="btn-primary py-3 px-6 disabled:bg-slate-300 disabled:text-slate-500 disabled:cursor-not-allowed"
-            >
-              Review Team Details
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
+            Review Team Details
+            <ArrowRight className="h-4 w-4" />
+          </button>
         </div>
       </form>
     </div>
