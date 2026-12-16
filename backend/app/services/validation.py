@@ -20,6 +20,9 @@ GROUP_PREFIXES: dict[str, str] = {
     "Group B": "GB",
 }
 
+TEAM_BATCH_COUNTER_KEY = "24CSE"
+TEAM_BATCH_PREFIX = "24CSE"
+
 GROUP_CODE_TO_DISPLAY: dict[str, str] = {
     "A": "Group A",
     "B": "Group B",

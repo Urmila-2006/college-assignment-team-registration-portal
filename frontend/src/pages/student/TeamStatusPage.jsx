@@ -40,7 +40,7 @@ export default function TeamStatusPage() {
                 LOCKED &amp; VERIFIED REGISTRATION
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-                Team {team.team_number}
+                Batch {team.team_number}
               </h1>
               <p className="text-sm text-slate-200 mt-1">
                 {team.team_size} Members • Sections:{' '}

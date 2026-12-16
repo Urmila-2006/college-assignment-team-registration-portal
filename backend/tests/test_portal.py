@@ -356,7 +356,7 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     assert cross_group_verify.status_code == 200
     assert cross_group_verify.json()["valid"] is True
 
-    # Valid Group A 2-member team submission gets GA-001
+    # Valid Group A 2-member team submission gets 24CSE001
     valid_group_a = client.post(
         "/api/teams/submit",
         headers={"Authorization": f"Bearer {leader_token}"},
@@ -391,7 +391,7 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     )
     assert valid_group_a.status_code == 201, valid_group_a.text
     team_a = valid_group_a.json()
-    assert team_a["team_number"] == "GA-001"
+    assert team_a["team_number"] == "24CSE001"
     assert team_a["group_name"] == "Group A"
     assert team_a["is_locked"] is True
 
@@ -407,7 +407,7 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     )
     assert resubmit.status_code == 409
 
-    # Group B student submits Group B 2-member team -> GB-001
+    # Second team submission sequentially gets 24CSE002
     leader_b_token = _student_login(client, "24091A0504", "05-01-2006")
     valid_group_b = client.post(
         "/api/teams/submit",
@@ -442,7 +442,7 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
         },
     )
     assert valid_group_b.status_code == 201, valid_group_b.text
-    assert valid_group_b.json()["team_number"] == "GB-001"
+    assert valid_group_b.json()["team_number"] == "24CSE002"
 
     # Admin stats check
     stats_resp = client.get(
@@ -612,7 +612,7 @@ def test_concurrent_submissions_and_filters(client: TestClient, db_engine):
     tok3 = _student_login(client, "24091A0603", "03-01-2006")
     tok5 = _student_login(client, "24091A0605", "05-01-2006")
 
-    # Concurrent independent Group A submissions -> must produce GA-001 & GA-002 with no duplicates
+    # Concurrent independent submissions -> must produce 24CSE001 & 24CSE002 with no duplicates
     payload1 = {
         "team_size": 2,
         "terms_accepted": True,
@@ -685,7 +685,7 @@ def test_concurrent_submissions_and_filters(client: TestClient, db_engine):
 
     assert r1.status_code == 201, r1.text
     assert r2.status_code == 201, r2.text
-    assert {r1.json()["team_number"], r2.json()["team_number"]} == {"GA-001", "GA-002"}
+    assert {r1.json()["team_number"], r2.json()["team_number"]} == {"24CSE001", "24CSE002"}
 
     # Attempting to use an already-registered student (24091A0606 vs 24091A0602) fails with 409
     conflict_resp = post_team(
@@ -721,7 +721,7 @@ def test_concurrent_submissions_and_filters(client: TestClient, db_engine):
     )
     assert conflict_resp.status_code == 409
 
-    # Valid submission with Student Six must get GA-003 (failed 409 did NOT consume GA-003!)
+    # Valid submission with Student Six must get 24CSE003 (failed 409 did NOT consume 24CSE003!)
     ok_resp = post_team(
         tok5,
         {
@@ -754,7 +754,7 @@ def test_concurrent_submissions_and_filters(client: TestClient, db_engine):
         },
     )
     assert ok_resp.status_code == 201, ok_resp.text
-    assert ok_resp.json()["team_number"] == "GA-003"
+    assert ok_resp.json()["team_number"] == "24CSE003"
 
     # Admin filters by section A2
     filtered = client.get(
@@ -916,7 +916,7 @@ def test_nominal_roll_excel_color_group_import_and_idempotency(client: TestClien
         },
     )
     assert valid_resp.status_code == 201, valid_resp.text
-    assert valid_resp.json()["team_number"] == "GA-001"
+    assert valid_resp.json()["team_number"] == "24CSE001"
 
     # Re-running the exact same import is idempotent and preserves private password & team registration
     resp2 = client.post(
@@ -937,7 +937,7 @@ def test_nominal_roll_excel_color_group_import_and_idempotency(client: TestClien
     assert s2["skipped_count"] == 4
     assert s2["failed_count"] == 0
 
-    # Student 24091A0501 can STILL log in with DOB & still owns GA-001
+    # Student 24091A0501 can STILL log in with DOB & still owns 24CSE001
     relogin = client.post(
         "/api/auth/student/login",
         json={"registration_number": "24091A0501", "password": "18-08-2007"},

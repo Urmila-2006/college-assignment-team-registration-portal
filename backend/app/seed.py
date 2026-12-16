@@ -4,13 +4,18 @@ from app.config import get_settings
 from app.database import SessionLocal
 from app.models import Admin, TeamCounter
 from app.security import hash_secret
+from app.services.validation import TEAM_BATCH_COUNTER_KEY, TEAM_BATCH_PREFIX
 
 settings = get_settings()
 
 
 def ensure_seed_data(db: Session) -> None:
     """Idempotently seed team counters and the initial administrator account."""
-    for group_name, prefix in (("Group A", "GA"), ("Group B", "GB")):
+    for group_name, prefix in (
+        (TEAM_BATCH_COUNTER_KEY, TEAM_BATCH_PREFIX),
+        ("Group A", "GA"),
+        ("Group B", "GB"),
+    ):
         counter = (
             db.query(TeamCounter)
             .filter(TeamCounter.group_name == group_name)

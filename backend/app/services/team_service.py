@@ -31,11 +31,25 @@ from app.schemas import (
     VerifyMemberResponse,
 )
 from app.services.validation import (
-    GROUP_PREFIXES,
+    TEAM_BATCH_COUNTER_KEY,
+    TEAM_BATCH_PREFIX,
     build_terms_confirmation_text,
     get_group_for_section,
     resolve_student_group_display,
 )
+
+
+def _highest_team_batch_seq(db: Session) -> int:
+    """Return the highest numeric suffix currently used by 24CSE### teams."""
+    numbers = db.execute(select(Team.team_number)).scalars().all()
+    max_num = 0
+    for t_num in numbers:
+        val = str(t_num or "").strip().upper()
+        if val.startswith(TEAM_BATCH_PREFIX):
+            suffix = val[len(TEAM_BATCH_PREFIX) :]
+            if suffix.isdigit():
+                max_num = max(max_num, int(suffix))
+    return max_num
 
 
 def serialize_team(team: Team) -> TeamResponse:
@@ -320,26 +334,29 @@ def submit_team(
                 )
 
         group_name = get_group_for_section(resolved_sections[req.members[0].registration_number])
-        prefix = GROUP_PREFIXES[group_name]
 
-        # Atomic counter lock inside the same DB transaction
+        # Atomic global counter lock inside the same DB transaction (24CSE001 series)
         counter = (
             db.execute(
                 select(TeamCounter)
-                .where(TeamCounter.group_name == group_name)
+                .where(TeamCounter.group_name == TEAM_BATCH_COUNTER_KEY)
                 .with_for_update()
             )
             .scalars()
             .first()
         )
         if counter is None:
-            counter = TeamCounter(group_name=group_name, prefix=prefix, last_number=0)
+            counter = TeamCounter(
+                group_name=TEAM_BATCH_COUNTER_KEY,
+                prefix=TEAM_BATCH_PREFIX,
+                last_number=_highest_team_batch_seq(db),
+            )
             db.add(counter)
             db.flush()
             counter = (
                 db.execute(
                     select(TeamCounter)
-                    .where(TeamCounter.group_name == group_name)
+                    .where(TeamCounter.group_name == TEAM_BATCH_COUNTER_KEY)
                     .with_for_update()
                 )
                 .scalars()
@@ -347,7 +364,7 @@ def submit_team(
             )
 
         counter.last_number += 1
-        team_number = f"{counter.prefix}-{counter.last_number:03d}"
+        team_number = f"{counter.prefix}{counter.last_number:03d}"
 
         team = Team(
             team_number=team_number,
@@ -471,11 +488,11 @@ def clear_team_registration(
             ]
         )
 
-        # Lock group counter before deleting team so counter stays consistent
+        # Lock unified 24CSE batch counter before deleting team so counter stays consistent
         counter = (
             db.execute(
                 select(TeamCounter)
-                .where(TeamCounter.group_name == group_name)
+                .where(TeamCounter.group_name == TEAM_BATCH_COUNTER_KEY)
                 .with_for_update()
             )
             .scalars()
@@ -489,22 +506,9 @@ def clear_team_registration(
         db.execute(delete(Team).where(Team.id == team.id))
         db.flush()
 
-        # Recompute counter last_number from highest remaining team number in this group
+        # Recompute counter last_number from highest remaining 24CSE### team number
         if counter is not None:
-            remaining_numbers = (
-                db.execute(
-                    select(Team.team_number).where(Team.group_name == group_name)
-                )
-                .scalars()
-                .all()
-            )
-            max_num = 0
-            for t_num in remaining_numbers:
-                try:
-                    max_num = max(max_num, int(str(t_num).rsplit("-", 1)[-1]))
-                except ValueError:
-                    continue
-            counter.last_number = max_num
+            counter.last_number = _highest_team_batch_seq(db)
 
         db.add(
             TeamClearAuditLog(
