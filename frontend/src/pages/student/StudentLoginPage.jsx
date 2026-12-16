@@ -7,7 +7,7 @@ import AlertBanner from '../../components/AlertBanner'
 import DobInput from '../../components/DobInput'
 
 export default function StudentLoginPage() {
-  const { user, loginStudent } = useAuth()
+  const { user, loading, loginStudent } = useAuth()
   const navigate = useNavigate()
 
   const [registrationNumber, setRegistrationNumber] = useState('')
@@ -16,13 +16,14 @@ export default function StudentLoginPage() {
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
+    if (loading) return
     if (user?.role === 'student') {
       if (user.has_submitted_team) navigate('/status', { replace: true })
-      else navigate('/register/members', { replace: true })
+      else navigate('/rules', { replace: true })
     } else if (user?.role === 'admin') {
       navigate('/admin/dashboard', { replace: true })
     }
-  }, [user, navigate])
+  }, [user, loading, navigate])
 
   const [dobError, setDobError] = useState('')
 
@@ -50,7 +51,7 @@ export default function StudentLoginPage() {
       if (loggedUser.has_submitted_team) {
         navigate('/status', { replace: true })
       } else {
-        navigate('/register/members', { replace: true })
+        navigate('/rules', { replace: true })
       }
     } catch (err) {
       setError(err.message || 'Login failed. Please check your credentials.')

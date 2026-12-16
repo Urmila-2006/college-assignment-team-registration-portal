@@ -67,8 +67,12 @@ export default function App() {
                 }
               />
               <Route
+                path="/student"
+                element={<Navigate to="/rules" replace />}
+              />
+              <Route
                 path="/register"
-                element={<Navigate to="/register/members" replace />}
+                element={<Navigate to="/rules" replace />}
               />
               <Route
                 path="/register/team-size"
