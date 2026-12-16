@@ -8,6 +8,7 @@ const STORAGE_KEY_PREFIX = 'college_team_draft_'
 export function TeamDraftProvider({ children }) {
   const { user } = useAuth()
   const [rulesAccepted, setRulesAccepted] = useState(false)
+  const [termsAccepted, setTermsAccepted] = useState(false)
   const [teamSize, setTeamSizeState] = useState(2)
   const [members, setMembers] = useState([emptyMemberDraft(), emptyMemberDraft()])
   const [leaderProfile, setLeaderProfile] = useState(null)
@@ -18,12 +19,14 @@ export function TeamDraftProvider({ children }) {
   useEffect(() => {
     if (!storageKey) {
       setRulesAccepted(false)
+      setTermsAccepted(false)
       setTeamSizeState(2)
       setMembers([emptyMemberDraft(), emptyMemberDraft()])
       setLeaderProfile(null)
       setSubmittedTeam(null)
       return
     }
+    setTermsAccepted(false)
     try {
       const saved = sessionStorage.getItem(storageKey)
       if (saved) {
@@ -76,10 +79,11 @@ export function TeamDraftProvider({ children }) {
         official_group: profile.group_name || currentLeader.official_group || '',
         verified: true,
         verifyMessage: 'Verified Logged-in Student',
+        verifyError: '',
         lockedFields: {
           student_name: true,
           registration_number: true,
-          gender: Boolean(profile.gender),
+          gender: true,
           section: Boolean(profile.section),
         },
       }
@@ -90,6 +94,7 @@ export function TeamDraftProvider({ children }) {
   const setTeamSize = useCallback((newSize) => {
     const size = Number(newSize)
     if (![2, 3, 4].includes(size)) return
+    setTermsAccepted(false)
     setTeamSizeState(size)
     setMembers((prev) => {
       if (prev.length === size) return prev
@@ -103,6 +108,7 @@ export function TeamDraftProvider({ children }) {
   }, [])
 
   const updateMember = useCallback((index, patch) => {
+    setTermsAccepted(false)
     setMembers((prev) =>
       prev.map((m, i) => (i === index ? { ...m, ...patch } : m))
     )
@@ -113,6 +119,7 @@ export function TeamDraftProvider({ children }) {
       sessionStorage.removeItem(storageKey)
     }
     setRulesAccepted(false)
+    setTermsAccepted(false)
     setTeamSizeState(2)
     setMembers([emptyMemberDraft(), emptyMemberDraft()])
   }, [storageKey])
@@ -122,6 +129,8 @@ export function TeamDraftProvider({ children }) {
       value={{
         rulesAccepted,
         setRulesAccepted,
+        termsAccepted,
+        setTermsAccepted,
         teamSize,
         setTeamSize,
         members,

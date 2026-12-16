@@ -143,21 +143,32 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     )
     assert forbidden_admin.status_code == 403
 
-    # Verify teammate check: mismatched name fails safely
+    # Unknown student registration number lookup fails safely with exact message
     bad_verify = client.post(
         "/api/teams/verify-member",
         headers={"Authorization": f"Bearer {leader_token}"},
-        json={
-            "registration_number": "24091A0502",
-            "student_name": "Wrong Name",
-            "expected_group": "Group A",
-        },
+        json={"registration_number": "99999A9999"},
     )
     assert bad_verify.status_code == 200
     assert bad_verify.json()["valid"] is False
+    assert (
+        bad_verify.json()["message"]
+        == "Student registration number not found. Please enter a valid III CSE student registration number."
+    )
 
-    # Reject same-gender team (2 Males) and ensure GA-001 counter is NOT consumed
-    same_gender_submit = client.post(
+    # Automatic student lookup by registration number returns authoritative DB Name & Gender
+    auto_lookup = client.post(
+        "/api/teams/verify-member",
+        headers={"Authorization": f"Bearer {leader_token}"},
+        json={"registration_number": "24091A0502"},
+    )
+    assert auto_lookup.status_code == 200
+    assert auto_lookup.json()["valid"] is True
+    assert auto_lookup.json()["student_name"] == "Diya Reddy"
+    assert auto_lookup.json()["preloaded_gender"] == "Female"
+
+    # Reject same-gender team (2 Males), even if client spoofs gender field!
+    spoofed_gender_submit = client.post(
         "/api/teams/submit",
         headers={"Authorization": f"Bearer {leader_token}"},
         json={
@@ -165,7 +176,7 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
             "terms_accepted": True,
             "members": [
                 {
-                    "student_name": "Aarav Sharma",
+                    "student_name": "Fake Leader",
                     "registration_number": "24091A0501",
                     "gender": "Male",
                     "mobile_number": "9876543210",
@@ -176,9 +187,9 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
                     "linkedin_url": "https://www.linkedin.com/in/aarav-sharma",
                 },
                 {
-                    "student_name": "Rohan Verma",
+                    "student_name": "Spoofed Name",
                     "registration_number": "24091A0503",
-                    "gender": "Male",
+                    "gender": "Female",
                     "mobile_number": "9876543212",
                     "email": "rohan@college.edu",
                     "cgpa": 8.2,
@@ -189,15 +200,46 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
             ],
         },
     )
-    assert same_gender_submit.status_code == 422
+    assert spoofed_gender_submit.status_code == 422
 
-    # Reject cross-group team (A1 + A4)
-    cross_group_submit = client.post(
+    # Reject invalid Indian mobile, GitHub repo URL, and non-profile LinkedIn URL
+    invalid_contact_submit = client.post(
         "/api/teams/submit",
         headers={"Authorization": f"Bearer {leader_token}"},
         json={
             "team_size": 2,
             "terms_accepted": True,
+            "members": [
+                {
+                    "registration_number": "24091A0501",
+                    "mobile_number": "1234567890",
+                    "email": "aarav@college.edu",
+                    "cgpa": 8.8,
+                    "section": "A1",
+                    "github_url": "https://github.com/aaravsharma/my-repo",
+                    "linkedin_url": "https://www.linkedin.com/company/college",
+                },
+                {
+                    "registration_number": "24091A0502",
+                    "mobile_number": "9876543211",
+                    "email": "diya@college.edu",
+                    "cgpa": 9.0,
+                    "section": "A2",
+                    "github_url": "https://github.com/diyareddy",
+                    "linkedin_url": "https://www.linkedin.com/in/diya-reddy",
+                },
+            ],
+        },
+    )
+    assert invalid_contact_submit.status_code == 422
+
+    # Reject direct API submission without accepting Terms & Conditions (bypass attempt)
+    missing_terms_submit = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {leader_token}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": False,
             "members": [
                 {
                     "student_name": "Aarav Sharma",
@@ -211,20 +253,57 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
                     "linkedin_url": "https://www.linkedin.com/in/aarav-sharma",
                 },
                 {
-                    "student_name": "Ananya Iyer",
-                    "registration_number": "24091A0504",
+                    "student_name": "Diya Reddy",
+                    "registration_number": "24091A0502",
                     "gender": "Female",
-                    "mobile_number": "9876543213",
-                    "email": "ananya@college.edu",
-                    "cgpa": 9.1,
-                    "section": "A4",
-                    "github_url": "https://github.com/ananyaiyer",
-                    "linkedin_url": "https://www.linkedin.com/in/ananya-iyer",
+                    "mobile_number": "9876543211",
+                    "email": "diya@college.edu",
+                    "cgpa": 9.0,
+                    "section": "A2",
+                    "github_url": "https://github.com/diyareddy",
+                    "linkedin_url": "https://www.linkedin.com/in/diya-reddy",
                 },
             ],
         },
     )
-    assert cross_group_submit.status_code == 422
+    assert missing_terms_submit.status_code == 422
+
+    # Reject invalid team size (1 member)
+    invalid_size_submit = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {leader_token}"},
+        json={
+            "team_size": 1,
+            "terms_accepted": True,
+            "members": [
+                {
+                    "student_name": "Aarav Sharma",
+                    "registration_number": "24091A0501",
+                    "gender": "Male",
+                    "mobile_number": "9876543210",
+                    "email": "aarav@college.edu",
+                    "cgpa": 8.8,
+                    "section": "A1",
+                    "github_url": "https://github.com/aaravsharma",
+                    "linkedin_url": "https://www.linkedin.com/in/aarav-sharma",
+                }
+            ],
+        },
+    )
+    assert invalid_size_submit.status_code == 422
+
+    # Group Flexibility: Group A leader can verify a Group B teammate
+    cross_group_verify = client.post(
+        "/api/teams/verify-member",
+        headers={"Authorization": f"Bearer {leader_token}"},
+        json={
+            "registration_number": "24091A0504",
+            "student_name": "Ananya Iyer",
+            "expected_group": "Group A",
+        },
+    )
+    assert cross_group_verify.status_code == 200
+    assert cross_group_verify.json()["valid"] is True
 
     # Valid Group A 2-member team submission gets GA-001
     valid_group_a = client.post(

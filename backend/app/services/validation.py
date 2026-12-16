@@ -35,19 +35,48 @@ VALID_SECTIONS = ("A1", "A2", "A3", "A4", "A5", "A6")
 
 DOB_REGEX = re.compile(r"^(0[1-9]|[12][0-9]|3[01])-(0[1-9]|1[0-2])-(\d{4})$")
 REG_NO_REGEX = re.compile(r"^[A-Z0-9]{4,32}$")
-MOBILE_REGEX = re.compile(r"^\d{10}$")
+MOBILE_REGEX = re.compile(r"^[6-9]\d{9}$")
 GITHUB_REGEX = re.compile(
-    r"^https?://(www\.)?github\.com/[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/?$"
+    r"^https?://(www\.)?github\.com/[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/?$"
 )
+GITHUB_RESERVED_USERNAMES = {
+    "about",
+    "collections",
+    "contact",
+    "enterprise",
+    "events",
+    "explore",
+    "features",
+    "issues",
+    "join",
+    "login",
+    "marketplace",
+    "notifications",
+    "orgs",
+    "organizations",
+    "pricing",
+    "pulls",
+    "search",
+    "security",
+    "settings",
+    "signup",
+    "sponsors",
+    "team",
+    "teams",
+    "topics",
+    "trending",
+}
 LINKEDIN_REGEX = re.compile(
-    r"^https?://([a-z]{2,3}\.)?linkedin\.com/(in|pub)/[A-Za-z0-9\-_%]+/?$"
+    r"^https?://([a-z]{2,3}\.)?linkedin\.com/in/[A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9]/?$"
 )
 
 CONFIRMATION_STATEMENT = (
-    "I hereby confirm that all the details entered above are correct. "
-    "I have verified the registration numbers, names, contact information and "
-    "other details of every team member. I understand that after submitting this "
-    "form, the team details cannot be edited."
+    "I have carefully read and understood all the Assignment Team Formation Rules, "
+    "Expected Outcomes, and Additional Opportunities mentioned above. I confirm that "
+    "all the information entered for my team is accurate and that every team member "
+    "agrees to these rules. I understand that each student can register in only one "
+    "team and that no changes to team members or team composition will be permitted "
+    "after registration. I take responsibility for submitting the correct team details."
 )
 
 
@@ -65,7 +94,7 @@ def normalize_github_url(value: str) -> str:
         return ""
     raw_no_query = raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
     match = re.match(
-        r"^https?://(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)$",
+        r"^https?://(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})$",
         raw_no_query,
         re.IGNORECASE,
     )
@@ -74,19 +103,32 @@ def normalize_github_url(value: str) -> str:
     return raw_no_query
 
 
+def is_valid_github_profile_url(value: str) -> bool:
+    normalized = normalize_github_url(value)
+    if not GITHUB_REGEX.match(normalized):
+        return False
+    username = normalized.rsplit("/", 1)[-1].lower()
+    return username not in GITHUB_RESERVED_USERNAMES
+
+
 def normalize_linkedin_url(value: str) -> str:
     raw = value.strip()
     if not raw:
         return ""
     raw_no_query = raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
     match = re.match(
-        r"^https?://(?:[a-z]{2,3}\.)?linkedin\.com/(in|pub)/([A-Za-z0-9\-_%]+)$",
+        r"^https?://(?:[a-z]{2,3}\.)?linkedin\.com/in/([A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9])$",
         raw_no_query,
         re.IGNORECASE,
     )
     if match:
-        return f"https://www.linkedin.com/{match.group(1).lower()}/{match.group(2).lower()}"
+        return f"https://www.linkedin.com/in/{match.group(1).lower()}"
     return raw_no_query
+
+
+def is_valid_linkedin_profile_url(value: str) -> bool:
+    normalized = normalize_linkedin_url(value)
+    return bool(LINKEDIN_REGEX.match(normalized))
 
 
 def names_match(name_a: str, name_b: str) -> bool:

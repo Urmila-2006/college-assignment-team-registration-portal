@@ -12,6 +12,17 @@ export default defineConfig({
       '/api': {
         target: devProxyTarget,
         changeOrigin: true,
+        configure: (proxy) => {
+          proxy.on('error', (_err, _req, res) => {
+            if (!res || res.headersSent) return
+            res.writeHead(503, { 'Content-Type': 'application/json' })
+            res.end(
+              JSON.stringify({
+                detail: `Local backend server (${devProxyTarget}) is not reachable. Start the FastAPI backend in backend/ first.`,
+              })
+            )
+          })
+        },
       },
     },
   },

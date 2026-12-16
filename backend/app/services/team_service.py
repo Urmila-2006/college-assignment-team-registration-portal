@@ -123,50 +123,29 @@ def get_student_team(db: Session, student_id: int) -> Team | None:
     return membership.team if membership is not None else None
 
 
+VALID_GENDERS = ("Male", "Female")
+NOT_FOUND_MESSAGE = (
+    "Student registration number not found. Please enter a valid III CSE student registration number."
+)
+ALREADY_REGISTERED_MESSAGE = (
+    "Member is already registered. Please select another member."
+)
+
+
 def verify_member_eligibility(
     db: Session, current_student: Student, req: VerifyMemberRequest
 ) -> VerifyMemberResponse:
-    if req.registration_number == current_student.registration_number:
-        if not names_match(current_student.name, req.student_name):
-            return VerifyMemberResponse(
-                valid=False,
-                message="Entered name does not match your college record.",
-                registration_number=req.registration_number,
-            )
-        existing = (
-            db.query(TeamMember)
-            .filter(TeamMember.student_id == current_student.id)
-            .first()
-        )
-        if existing is not None:
-            return VerifyMemberResponse(
-                valid=False,
-                message="You are already registered in a submitted team.",
-                registration_number=req.registration_number,
-            )
-        preloaded_group = resolve_student_group_display(
-            current_student.group_name, current_student.section
-        )
-        return VerifyMemberResponse(
-            valid=True,
-            message="Team leader verified against college records.",
-            registration_number=current_student.registration_number,
-            student_name=current_student.name,
-            preloaded_section=current_student.section,
-            preloaded_group=preloaded_group,
-            preloaded_gender=current_student.gender,
-        )
-
     student = (
         db.query(Student)
         .filter(Student.registration_number == req.registration_number)
         .first()
     )
-    if student is None or not names_match(student.name, req.student_name):
+    if student is None:
         return VerifyMemberResponse(
             valid=False,
-            message="Registration number and student name do not match college records.",
+            message=NOT_FOUND_MESSAGE,
             registration_number=req.registration_number,
+            not_found=True,
         )
 
     existing_membership = (
@@ -175,31 +154,23 @@ def verify_member_eligibility(
     if existing_membership is not None:
         return VerifyMemberResponse(
             valid=False,
-            message=f"Student {student.registration_number} is already part of another registered team.",
+            message=ALREADY_REGISTERED_MESSAGE,
             registration_number=student.registration_number,
+            already_registered=True,
         )
 
     preloaded_group = resolve_student_group_display(
         student.group_name, student.section
     )
-    if (
-        req.expected_group
-        and preloaded_group is not None
-        and preloaded_group != req.expected_group
-    ):
-        sec_note = f" (Section {student.section})" if student.section else ""
-        return VerifyMemberResponse(
-            valid=False,
-            message=(
-                f"Student {student.registration_number} belongs to {preloaded_group}"
-                f"{sec_note}, which conflicts with {req.expected_group}."
-            ),
-            registration_number=student.registration_number,
-        )
+    is_self = student.id == current_student.id
 
     return VerifyMemberResponse(
         valid=True,
-        message="Student verified and eligible to join the team.",
+        message=(
+            "Team leader verified against college records."
+            if is_self
+            else "Student verified and eligible to join the team."
+        ),
         registration_number=student.registration_number,
         student_name=student.name,
         preloaded_section=student.section,
@@ -238,29 +209,24 @@ def submit_team(
 
         missing_regs = [r for r in reg_numbers if r not in students_by_reg]
         if missing_regs:
+            detail_msg = (
+                NOT_FOUND_MESSAGE
+                if len(missing_regs) == 1
+                else f"{NOT_FOUND_MESSAGE} Invalid: {', '.join(missing_regs)}"
+            )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=(
-                    "The following registration numbers were not found in college records: "
-                    + ", ".join(missing_regs)
-                ),
+                detail=detail_msg,
             )
 
-        # Validate each member against authoritative college record
+        # Always resolve authoritative student identity (name & gender) from DB records
         for idx, member in enumerate(req.members, start=1):
             db_student = students_by_reg[member.registration_number]
-            if not names_match(db_student.name, member.student_name):
+            if db_student.gender not in VALID_GENDERS:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=(
-                        f"Member {idx} ({member.registration_number}): name does not match college records."
-                    ),
-                )
-            if db_student.gender and db_student.gender != member.gender:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=(
-                        f"Member {idx} ({member.registration_number}): gender does not match college records."
+                        f"Member {idx} ({member.registration_number}) is missing an official gender in college records."
                     ),
                 )
             if db_student.section and db_student.section != member.section:
@@ -284,6 +250,13 @@ def submit_team(
                     ),
                 )
 
+        db_genders = {students_by_reg[r].gender for r in reg_numbers}
+        if "Male" not in db_genders or "Female" not in db_genders:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Every team must include at least one Male and at least one Female member.",
+            )
+
         student_ids = [students_by_reg[r].id for r in reg_numbers]
         existing_memberships = (
             db.execute(
@@ -296,10 +269,7 @@ def submit_team(
             taken_regs = sorted({m.registration_number for m in existing_memberships})
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
-                detail=(
-                    "One or more students are already registered in another team: "
-                    + ", ".join(taken_regs)
-                ),
+                detail=f"{ALREADY_REGISTERED_MESSAGE} ({', '.join(taken_regs)})",
             )
 
         github_urls = [m.github_url.lower() for m in req.members if m.github_url]
@@ -388,7 +358,7 @@ def submit_team(
                     member_order=order,
                     student_name=db_student.name,
                     registration_number=db_student.registration_number,
-                    gender=member.gender,
+                    gender=db_student.gender,
                     mobile_number=member.mobile_number,
                     email=member.email,
                     cgpa=member.cgpa,
@@ -421,7 +391,7 @@ def submit_team(
         elif "linkedin" in err_msg:
             detail = "LinkedIn profile URL is already registered to another student."
         else:
-            detail = "Registration conflict: one or more students are already assigned to a team."
+            detail = ALREADY_REGISTERED_MESSAGE
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=detail,

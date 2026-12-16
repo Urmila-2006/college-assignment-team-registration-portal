@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 import {
+  CheckCircle2,
   Edit3,
   ExternalLink,
   Lock,
@@ -25,6 +26,7 @@ export default function TeamReviewPage() {
   const {
     teamSize,
     members,
+    termsAccepted,
     setSubmittedTeam,
     clearDraft,
   } = useTeamDraft()
@@ -33,26 +35,35 @@ export default function TeamReviewPage() {
   const activeMembers = members.slice(0, teamSize)
   const validation = validateTeamDraft(activeMembers, teamSize)
 
-  const [confirmed, setConfirmed] = useState(false)
   const [confirmDialogOpen, setConfirmDialogOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState('')
 
-  if (!validation.isValid) {
+  if (!validation.isValid || !termsAccepted) {
     return <Navigate to="/register/members" replace />
   }
 
   const leader = activeMembers[0]
-  const groupName = getGroupForSection(leader.section)
+  const uniqueGroups = [
+    ...new Set(activeMembers.map((m) => getGroupForSection(m.section)).filter(Boolean)),
+  ]
+  const groupName =
+    uniqueGroups.length > 1
+      ? `${getGroupForSection(leader.section)} (Mixed: ${uniqueGroups.join(' & ')})`
+      : getGroupForSection(leader.section)
   const sectionsSummary = [...new Set(activeMembers.map((m) => m.section))].join(', ')
 
   const handleFinalSubmit = async () => {
+    if (!termsAccepted) {
+      setSubmitError('Please accept the Terms & Conditions before submitting.')
+      return
+    }
     setSubmitting(true)
     setSubmitError('')
     try {
       const payload = {
         team_size: teamSize,
-        terms_accepted: true,
+        terms_accepted: Boolean(termsAccepted),
         confirmation_text: CONFIRMATION_STATEMENT,
         members: activeMembers.map((m) => ({
           student_name: normalizeName(m.student_name),
@@ -220,32 +231,28 @@ export default function TeamReviewPage() {
             </div>
           </div>
 
-          {/* Confirmation & Terms Section */}
-          <div className="mt-8 rounded-2xl border border-[#FF6600]/35 bg-[#FF6600]/6 p-5 space-y-4">
+          {/* Accepted Declaration Summary */}
+          <div className="mt-8 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-5 space-y-3">
             <div className="flex items-center justify-between flex-wrap gap-2">
-              <div className="flex items-center gap-2 text-[#010D47] font-bold text-sm">
-                <Lock className="h-4 w-4 text-[#FF6600]" />
-                Final Declaration &amp; Terms Acceptance
+              <div className="flex items-center gap-2 text-emerald-900 font-bold text-sm">
+                <CheckCircle2 className="h-4 w-4 text-emerald-700" />
+                Terms &amp; Conditions Accepted
               </div>
               <Link
                 to="/register/terms"
                 className="text-xs font-bold text-[#010D47] hover:text-[#FF6600] underline"
               >
-                Read Full Terms &amp; Conditions →
+                View Full Terms &amp; Conditions →
               </Link>
             </div>
 
-            <label className="flex items-start gap-3 cursor-pointer">
-              <input
-                type="checkbox"
-                checked={confirmed}
-                onChange={(e) => setConfirmed(e.target.checked)}
-                className="mt-1 h-4 w-4 rounded border-slate-300 text-[#FF6600] focus:ring-[#FF6600]"
-              />
-              <span className="text-sm font-medium text-[#010D47] leading-relaxed">
-                {CONFIRMATION_STATEMENT}
-              </span>
-            </label>
+            <p className="text-xs sm:text-sm font-medium text-[#010D47] leading-relaxed">
+              &ldquo;{CONFIRMATION_STATEMENT}&rdquo;
+            </p>
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600">
+              <Lock className="h-3.5 w-3.5 text-[#FF6600]" />
+              Once submitted, team details are permanently locked and cannot be edited.
+            </p>
           </div>
 
           <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
@@ -260,12 +267,12 @@ export default function TeamReviewPage() {
 
             <button
               type="button"
-              disabled={!confirmed || submitting}
+              disabled={!termsAccepted || submitting}
               onClick={() => setConfirmDialogOpen(true)}
               className="btn-primary py-3 px-7 disabled:bg-slate-300 disabled:text-slate-500"
             >
               <Send className="h-4 w-4" />
-              {submitting ? 'Submitting Team...' : 'Submit Final Team Registration'}
+              {submitting ? 'Registering Team...' : 'Submit / Register Team'}
             </button>
           </div>
         </div>

@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 from app.services.validation import (
+    CONFIRMATION_STATEMENT,
     DOB_REGEX,
     GITHUB_REGEX,
     LINKEDIN_REGEX,
@@ -13,7 +14,8 @@ from app.services.validation import (
     REG_NO_REGEX,
     VALID_GENDERS,
     VALID_SECTIONS,
-    get_group_for_section,
+    is_valid_github_profile_url,
+    is_valid_linkedin_profile_url,
     normalize_github_url,
     normalize_linkedin_url,
     normalize_name,
@@ -74,7 +76,7 @@ class StudentProfileResponse(BaseModel):
 
 class VerifyMemberRequest(BaseModel):
     registration_number: str = Field(..., min_length=4, max_length=32)
-    student_name: str = Field(..., min_length=2, max_length=150)
+    student_name: str | None = Field(default=None, max_length=150)
     expected_group: str | None = None
 
     @field_validator("registration_number")
@@ -89,8 +91,11 @@ class VerifyMemberRequest(BaseModel):
 
     @field_validator("student_name")
     @classmethod
-    def clean_name(cls, v: str) -> str:
-        return normalize_name(v)
+    def clean_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = normalize_name(v)
+        return cleaned or None
 
 
 class VerifyMemberResponse(BaseModel):
@@ -101,12 +106,14 @@ class VerifyMemberResponse(BaseModel):
     preloaded_section: str | None = None
     preloaded_group: str | None = None
     preloaded_gender: str | None = None
+    already_registered: bool = False
+    not_found: bool = False
 
 
 class TeamMemberInput(BaseModel):
-    student_name: str = Field(..., min_length=2, max_length=150)
+    student_name: str | None = Field(default=None, max_length=150)
     registration_number: str = Field(..., min_length=4, max_length=32)
-    gender: Literal["Male", "Female"]
+    gender: Literal["Male", "Female"] | None = None
     mobile_number: str = Field(..., min_length=10, max_length=20)
     email: EmailStr
     cgpa: Decimal = Field(..., ge=Decimal("0.00"), le=Decimal("10.00"))
@@ -116,11 +123,11 @@ class TeamMemberInput(BaseModel):
 
     @field_validator("student_name")
     @classmethod
-    def clean_name(cls, v: str) -> str:
+    def clean_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
         name = normalize_name(v)
-        if len(name) < 2:
-            raise ValueError("Student name must be at least 2 characters.")
-        return name
+        return name or None
 
     @field_validator("registration_number")
     @classmethod
@@ -134,7 +141,9 @@ class TeamMemberInput(BaseModel):
 
     @field_validator("gender")
     @classmethod
-    def validate_gender(cls, v: str) -> str:
+    def validate_gender(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
         if v not in VALID_GENDERS:
             raise ValueError("Gender must be Male or Female.")
         return v
@@ -144,7 +153,9 @@ class TeamMemberInput(BaseModel):
     def validate_mobile(cls, v: str) -> str:
         cleaned = re.sub(r"[\s\-]", "", v.strip())
         if not MOBILE_REGEX.match(cleaned):
-            raise ValueError("Mobile number must be exactly 10 digits.")
+            raise ValueError(
+                "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9."
+            )
         return cleaned
 
     @field_validator("email")
@@ -169,9 +180,9 @@ class TeamMemberInput(BaseModel):
     @classmethod
     def validate_github(cls, v: str) -> str:
         url = normalize_github_url(v)
-        if not GITHUB_REGEX.match(url):
+        if not is_valid_github_profile_url(url):
             raise ValueError(
-                "GitHub profile link must be a valid https://github.com/<username> URL."
+                "GitHub profile URL must be a valid https://github.com/<username> link (repositories and websites are not allowed)."
             )
         return url
 
@@ -179,9 +190,9 @@ class TeamMemberInput(BaseModel):
     @classmethod
     def validate_linkedin(cls, v: str) -> str:
         url = normalize_linkedin_url(v)
-        if not LINKEDIN_REGEX.match(url):
+        if not is_valid_linkedin_profile_url(url):
             raise ValueError(
-                "LinkedIn profile link must be a valid https://www.linkedin.com/in/<profile> URL."
+                "LinkedIn profile URL must be a valid https://www.linkedin.com/in/<username>/ link."
             )
         return url
 
@@ -198,9 +209,16 @@ class TeamSubmitRequest(BaseModel):
             raise ValueError(
                 f"Expected {self.team_size} members, but received {len(self.members)}."
             )
-        if not self.terms_accepted:
+        if self.terms_accepted is not True:
             raise ValueError(
-                "You must accept the confirmation statement before submitting."
+                "Please accept the Terms & Conditions before proceeding to submit your team registration."
+            )
+        if (
+            self.confirmation_text is not None
+            and self.confirmation_text.strip() != CONFIRMATION_STATEMENT
+        ):
+            raise ValueError(
+                "Terms & Conditions confirmation declaration does not match required policy."
             )
         reg_numbers = [m.registration_number for m in self.members]
         if len(set(reg_numbers)) != len(reg_numbers):
@@ -217,16 +235,12 @@ class TeamSubmitRequest(BaseModel):
             raise ValueError(
                 "Duplicate LinkedIn profile URLs are not allowed within a team."
             )
-        groups = {get_group_for_section(m.section) for m in self.members}
-        if len(groups) != 1:
-            raise ValueError(
-                "All team members must belong to the same group (Group A: A1-A3, or Group B: A4-A6)."
-            )
-        genders = {m.gender for m in self.members}
-        if "Male" not in genders or "Female" not in genders:
-            raise ValueError(
-                "Every team must include at least one Male and at least one Female member."
-            )
+        if all(m.gender is not None for m in self.members):
+            genders = {m.gender for m in self.members}
+            if "Male" not in genders or "Female" not in genders:
+                raise ValueError(
+                    "Every team must include at least one Male and at least one Female member."
+                )
         return self
 
 

@@ -3,12 +3,12 @@ import { ArrowLeft, FileCheck2 } from 'lucide-react'
 import { CONFIRMATION_STATEMENT } from '../../services/validation'
 
 const TERMS = [
-  'The team leader certifies that all registration numbers, names, CGPA, sections, email addresses, mobile numbers, GitHub links, and LinkedIn links belong accurately to the respective students.',
-  'All members in a team must belong exclusively to Group A (A1, A2, A3) or exclusively to Group B (A4, A5, A6). Cross-group teams are strictly prohibited.',
-  'Each team must consist of 2 to 4 students and include at least one Male student and one Female student.',
-  'Each student may appear in only one submitted team across the entire college registration portal.',
-  'Upon clicking Final Submit, an atomic sequential Team Number (GA-XXX or GB-XXX) is generated and stored permanently in PostgreSQL along with this terms acceptance timestamp.',
-  'Submitted registrations are immutable. Students cannot edit, swap, or delete team members after submission.',
+  'The team leader certifies that all registration numbers, names, CGPA, sections, email addresses, mobile numbers, GitHub links, and LinkedIn links belong accurately to the respective III CSE students.',
+  'Students can form teams with any III CSE students, irrespective of their sections or groups.',
+  'Each team must consist of 2, 3, or 4 members and include at least one Male student and one Female student.',
+  'Each student may register in only one team across the entire college registration portal.',
+  'Upon clicking Final Submit / Register Team, an atomic sequential Team Number (GA-XXX or GB-XXX) is generated and stored permanently in PostgreSQL along with this terms acceptance timestamp.',
+  'Submitted registrations are immutable. No changes to team members or team composition are permitted after registration.',
 ]
 
 export default function TermsPage() {
