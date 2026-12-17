@@ -75,6 +75,20 @@ export default function AdminStudentsPage() {
     fetchStudents()
   }, [fetchStudents])
 
+  useEffect(() => {
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        fetchStudents()
+      }
+    }
+    window.addEventListener('focus', handleVisibilityOrFocus)
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus)
+    return () => {
+      window.removeEventListener('focus', handleVisibilityOrFocus)
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus)
+    }
+  }, [fetchStudents])
+
   const handleAddStudent = async (e) => {
     e.preventDefault()
     setAddError('')
@@ -406,10 +420,10 @@ export default function AdminStudentsPage() {
                       )}
                     </td>
                     <td className="px-3 py-3 text-xs text-slate-600">
-                      {s.email || '—'}
+                      {s.is_registered ? s.email || '—' : '—'}
                     </td>
                     <td className="px-3 py-3 font-mono text-xs text-slate-600">
-                      {s.mobile_number || '—'}
+                      {s.is_registered ? s.mobile_number || '—' : '—'}
                     </td>
                     <td className="px-3 py-3">
                       {s.is_registered ? (

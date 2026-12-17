@@ -493,6 +493,14 @@ def submit_team(
         for order, member in enumerate(req.members, start=1):
             db_student = students_by_reg[member.registration_number]
             member_section = resolved_sections[member.registration_number]
+            norm_mobile = normalize_mobile(member.mobile_number)
+            norm_email = normalize_email(member.email)
+
+            # Synchronize registered contact & CGPA details to the master Student record
+            db_student.mobile_number = norm_mobile
+            db_student.email = norm_email
+            db_student.cgpa = member.cgpa
+
             db.add(
                 TeamMember(
                     team_id=team.id,
@@ -502,8 +510,8 @@ def submit_team(
                     student_name=db_student.name,
                     registration_number=db_student.registration_number,
                     gender=db_student.gender,
-                    mobile_number=normalize_mobile(member.mobile_number),
-                    email=normalize_email(member.email),
+                    mobile_number=norm_mobile,
+                    email=norm_email,
                     cgpa=member.cgpa,
                     section=member_section,
                     group_name=get_group_for_section(member_section),
@@ -617,7 +625,26 @@ def clear_team_registration(
             .first()
         )
 
-        # Delete child rows in explicit FK dependency order without touching students
+        # Release synced contact fields on cleared students so they revert to Not Registered (—)
+        released_ids = [m.student_id for m in members_sorted]
+        if released_ids:
+            released_students = (
+                db.execute(
+                    select(Student).where(Student.id.in_(released_ids)).with_for_update()
+                )
+                .scalars()
+                .all()
+            )
+            members_by_student_id = {m.student_id: m for m in members_sorted}
+            for st in released_students:
+                tm = members_by_student_id.get(st.id)
+                if tm is not None:
+                    if st.email and normalize_email(st.email) == normalize_email(tm.email):
+                        st.email = None
+                    if st.mobile_number and normalize_mobile(st.mobile_number) == normalize_mobile(tm.mobile_number):
+                        st.mobile_number = None
+
+        # Delete child rows in explicit FK dependency order without deleting students
         db.execute(delete(EmailLog).where(EmailLog.team_id == team.id))
         db.execute(delete(TermsAcceptance).where(TermsAcceptance.team_id == team.id))
         db.execute(delete(TeamMember).where(TeamMember.team_id == team.id))

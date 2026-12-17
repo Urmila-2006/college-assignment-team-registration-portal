@@ -66,9 +66,16 @@ router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 def _serialize_admin_student(student: Student) -> AdminStudentListItem:
     membership = student.team_membership
+    is_registered = membership is not None
     team_num = membership.team.team_number if membership and membership.team else None
     group_code = resolve_student_group_code(student.group_name, student.section)
     group_display = resolve_student_group_display(student.group_name, student.section)
+    resolved_mobile = (
+        (membership.mobile_number or student.mobile_number) if is_registered else None
+    )
+    resolved_email = (
+        (membership.email or student.email) if is_registered else None
+    )
     return AdminStudentListItem(
         id=student.id,
         registration_number=student.registration_number,
@@ -76,13 +83,13 @@ def _serialize_admin_student(student: Student) -> AdminStudentListItem:
         date_of_birth=student.date_of_birth,
         is_password_set=student.is_password_set,
         gender=student.gender,
-        mobile_number=student.mobile_number,
-        email=student.email,
+        mobile_number=resolved_mobile,
+        email=resolved_email,
         cgpa=float(student.cgpa) if student.cgpa is not None else None,
         section=student.section,
         group_name=group_code,
         group_display=group_display,
-        is_registered=membership is not None,
+        is_registered=is_registered,
         team_number=team_num,
         is_team_leader=membership.is_leader if membership else False,
         created_at=student.created_at,

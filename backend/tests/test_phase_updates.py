@@ -684,3 +684,131 @@ def test_phase5_student_login_and_cors(isolated_env):
     assert me.json()["role"] == "student"
     assert me.json()["identifier"] == "24091A0501"
 
+
+def test_phase5_student_management_sync_4_member_team(isolated_env):
+    client, SessionMaker = isolated_env
+    token1 = _student_login(client, "24091A0501", "15-08-2006")
+
+    # Register a 4-member team via Student Portal API
+    reg_resp = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token1}"},
+        json={
+            "team_size": 4,
+            "terms_accepted": True,
+            "terms_version": TERMS_VERSION,
+            "confirmation_text": build_terms_confirmation_text(4),
+            "members": [
+                _member_payload(
+                    "24091A0501",
+                    "Leader One",
+                    "Male",
+                    "A1",
+                    " Member1@College.EDU ",
+                    "9111111111",
+                    "mem1",
+                ),
+                _member_payload(
+                    "24091A0502",
+                    "Member Two",
+                    "Female",
+                    "A2",
+                    "member2@college.edu",
+                    "9222222222",
+                    "mem2",
+                ),
+                _member_payload(
+                    "24091A0503",
+                    "Leader Two",
+                    "Female",
+                    "A4",
+                    "member3@college.edu",
+                    "9333333333",
+                    "mem3",
+                ),
+                _member_payload(
+                    "24091A0504",
+                    "Member Four",
+                    "Male",
+                    "A5",
+                    "member4@college.edu",
+                    "9444444444",
+                    "mem4",
+                ),
+            ],
+        },
+    )
+    assert reg_resp.status_code == 201, reg_resp.text
+
+    # Verify DB Student table rows were updated directly without creating duplicate records
+    with SessionMaker() as db:
+        assert db.query(Student).count() == 5
+        by_reg = {s.registration_number: s for s in db.query(Student).all()}
+        assert by_reg["24091A0501"].email == "member1@college.edu"
+        assert by_reg["24091A0501"].mobile_number == "9111111111"
+        assert by_reg["24091A0502"].email == "member2@college.edu"
+        assert by_reg["24091A0502"].mobile_number == "9222222222"
+        assert by_reg["24091A0503"].email == "member3@college.edu"
+        assert by_reg["24091A0503"].mobile_number == "9333333333"
+        assert by_reg["24091A0504"].email == "member4@college.edu"
+        assert by_reg["24091A0504"].mobile_number == "9444444444"
+
+    # Admin login -> Student Management API
+    admin_token = _admin_login(client)
+    stu_list_resp = client.get(
+        "/api/admin/students",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert stu_list_resp.status_code == 200
+    items = {s["registration_number"]: s for s in stu_list_resp.json()}
+    assert len(items) == 5
+
+    expected_contacts = {
+        "24091A0501": ("member1@college.edu", "9111111111"),
+        "24091A0502": ("member2@college.edu", "9222222222"),
+        "24091A0503": ("member3@college.edu", "9333333333"),
+        "24091A0504": ("member4@college.edu", "9444444444"),
+    }
+    for reg, (exp_email, exp_mobile) in expected_contacts.items():
+        assert items[reg]["is_registered"] is True
+        assert items[reg]["email"] == exp_email
+        assert items[reg]["mobile_number"] == exp_mobile
+
+    # Unregistered student displays None (rendered as '—' in UI)
+    assert items["24091A0505"]["is_registered"] is False
+    assert items["24091A0505"]["email"] is None
+    assert items["24091A0505"]["mobile_number"] is None
+
+    # Verify search by HTNO, section filter, status filter, and pagination still work
+    search_resp = client.get(
+        "/api/admin/students?search=24091A0503",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert search_resp.status_code == 200
+    assert len(search_resp.json()) == 1
+    assert search_resp.json()[0]["email"] == "member3@college.edu"
+
+    sec_resp = client.get(
+        "/api/admin/students?section=A4",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert sec_resp.status_code == 200
+    assert len(sec_resp.json()) == 1
+    assert sec_resp.json()[0]["registration_number"] == "24091A0503"
+
+    unreg_resp = client.get(
+        "/api/admin/students?status=unregistered",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert unreg_resp.status_code == 200
+    assert [x["registration_number"] for x in unreg_resp.json()] == ["24091A0505"]
+
+    paged_resp = client.get(
+        "/api/admin/students?page=1&page_size=2",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert paged_resp.status_code == 200
+    assert paged_resp.json()["total"] == 5
+    assert len(paged_resp.json()["items"]) == 2
+
+
