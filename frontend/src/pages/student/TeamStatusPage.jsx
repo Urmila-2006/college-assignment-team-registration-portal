@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Crown, ExternalLink, Lock, ShieldCheck } from 'lucide-react'
 import { api } from '../../services/api'
+import { formatCgpaDisplay } from '../../services/validation'
 import { TeamDetailsSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
 
@@ -49,7 +50,7 @@ export default function TeamStatusPage() {
               </p>
             </div>
 
-            <div className="rounded-2xl bg-white/10 px-4 py-3 text-right border border-[#00FFFF]/25">
+            <div className="w-full sm:w-auto rounded-2xl bg-white/10 px-4 py-3 text-left sm:text-right border border-[#00FFFF]/25">
               <p className="text-[11px] uppercase tracking-wider text-[#00FFFF] font-semibold">
                 Team Leader
               </p>
@@ -61,8 +62,79 @@ export default function TeamStatusPage() {
           </div>
         </div>
 
-        <div className="p-6 sm:p-8 space-y-6">
-          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+        <div className="p-4 sm:p-8 space-y-6">
+          {/* Mobile Member Cards (< 768px) */}
+          <div className="md:hidden space-y-3">
+            {team.members.map((m) => (
+              <div
+                key={m.id}
+                className={`rounded-2xl border p-4 space-y-2.5 ${
+                  m.is_leader
+                    ? 'border-[#010D47]/30 bg-[#F5F7FC]'
+                    : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                    <span className="text-xs font-bold text-[#010D47]">
+                      #{m.member_order}
+                    </span>
+                    <span className="text-sm font-bold text-[#010D47] truncate">
+                      {m.student_name}
+                    </span>
+                  </div>
+                  {(m.is_leader || m.member_order === 1) && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#010D47] border border-[#00FFFF]/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#00FFFF]">
+                      <Crown className="h-3 w-3 text-[#FF6600]" />
+                      TEAM LEADER
+                    </span>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-x-3 gap-y-1 text-xs text-slate-600">
+                  <div>
+                    <span className="font-semibold text-[#010D47]">Reg. No:</span>{' '}
+                    <span className="font-mono font-semibold">{m.registration_number}</span>
+                  </div>
+                  <div>
+                    <span className="font-semibold text-[#010D47]">Section:</span>{' '}
+                    {m.section}
+                  </div>
+                  <div>
+                    <span className="font-semibold text-[#010D47]">Gender:</span>{' '}
+                    {m.gender}
+                  </div>
+                  <div>
+                    <span className="font-semibold text-[#010D47]">CGPA:</span>{' '}
+                    {m.cgpa_display || formatCgpaDisplay(m.cgpa)}
+                  </div>
+                </div>
+                <div className="text-xs text-slate-600 space-y-0.5 break-all">
+                  <div>{m.mobile_number}</div>
+                  <div className="text-slate-500">{m.email}</div>
+                </div>
+                <div className="flex flex-wrap gap-4 pt-1 text-xs">
+                  <a
+                    href={m.github_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-[#010D47] hover:text-[#FF6600]"
+                  >
+                    GitHub <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <a
+                    href={m.linkedin_url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 font-bold text-[#010D47] hover:text-[#FF6600]"
+                  >
+                    LinkedIn <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="bg-[#010D47] text-white">
                 <tr className="text-left text-xs font-bold uppercase tracking-wider">
@@ -101,7 +173,7 @@ export default function TeamStatusPage() {
                       {m.section}
                     </td>
                     <td className="px-4 py-3 font-semibold text-[#010D47]">
-                      {m.cgpa.toFixed(2)}
+                      {m.cgpa_display || formatCgpaDisplay(m.cgpa)}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600">
                       <div>{m.mobile_number}</div>

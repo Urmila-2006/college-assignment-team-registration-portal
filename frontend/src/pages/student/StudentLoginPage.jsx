@@ -72,10 +72,10 @@ export default function StudentLoginPage() {
   }
 
   return (
-    <div className="mx-auto max-w-6xl px-4 py-10 sm:px-6 lg:px-8">
+    <div className="mx-auto max-w-6xl px-3 py-6 sm:px-6 sm:py-10 lg:px-8">
       <div className="grid grid-cols-1 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-xl lg:grid-cols-12">
         {/* Left Hero Panel */}
-        <div className="flex flex-col justify-center gap-8 bg-[#010D47] p-8 text-white lg:col-span-6 lg:p-12">
+        <div className="flex flex-col justify-center gap-6 sm:gap-8 bg-[#010D47] p-6 sm:p-8 text-white lg:col-span-6 lg:p-12">
           <div>
             <div className="inline-flex items-center gap-2 rounded-full border border-[#00FFFF]/35 bg-white/10 px-3.5 py-1.5 text-xs font-semibold text-[#00FFFF] mb-6">
               <GraduationCap className="h-4 w-4" />
@@ -115,7 +115,7 @@ export default function StudentLoginPage() {
         </div>
 
         {/* Right Login Form */}
-        <div className="p-8 lg:col-span-6 lg:p-12 flex flex-col justify-center bg-white">
+        <div className="p-6 sm:p-8 lg:col-span-6 lg:p-12 flex flex-col justify-center bg-white">
           <div className="mb-6">
             <h2 className="text-2xl font-extrabold text-[#010D47]">Student Login</h2>
             <p className="mt-1 text-sm text-slate-500">
@@ -195,7 +195,7 @@ export default function StudentLoginPage() {
             </button>
           </form>
 
-          <div className="mt-8 border-t border-slate-200 pt-5 flex items-center justify-between text-xs text-slate-500">
+          <div className="mt-8 border-t border-slate-200 pt-5 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
             <span>Are you a faculty or portal administrator?</span>
             <Link
               to="/admin/login"

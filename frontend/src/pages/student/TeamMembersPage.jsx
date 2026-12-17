@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 import { ArrowLeft, ArrowRight, Users } from 'lucide-react'
 import { api } from '../../services/api'
 import { useTeamDraft } from '../../context/TeamDraftContext'
-import { validateTeamDraft } from '../../services/validation'
+import { REG_NO_REGEX, formatCgpaDisplay, normalizeRegNo, validateTeamDraft } from '../../services/validation'
 import StepProgress from '../../components/StepProgress'
 import StudentDetailFormCard from '../../components/StudentDetailFormCard'
 import DynamicTermsSection from '../../components/DynamicTermsSection'
@@ -31,13 +31,52 @@ export default function TeamMembersPage() {
     let active = true
     api
       .getStudentProfile()
-      .then((profile) => {
+      .then(async (profile) => {
         if (!active) return
         if (profile.has_submitted_team) {
           navigate('/status', { replace: true })
           return
         }
         applyLeaderProfile(profile)
+
+        // Refresh already-entered teammate drafts from DB so updated Excel CGPAs appear automatically
+        await Promise.all(
+          members.slice(1, teamSize).map(async (m, offset) => {
+            const idx = offset + 1
+            const cleanReg = normalizeRegNo(m.registration_number)
+            if (!REG_NO_REGEX.test(cleanReg)) return
+            try {
+              const res = await api.verifyTeamMember(cleanReg, null, null)
+              if (!active || !res.valid) return
+              updateMember(idx, {
+                registration_number: res.registration_number,
+                student_name: res.student_name || '',
+                gender: res.preloaded_gender || '',
+                section: res.preloaded_section || '',
+                branch: res.preloaded_branch || 'CSE',
+                year: res.preloaded_year || 'III Year',
+                cgpa:
+                  res.preloaded_cgpa !== null && res.preloaded_cgpa !== undefined
+                    ? String(res.preloaded_cgpa)
+                    : '',
+                cgpa_display:
+                  res.preloaded_cgpa_display || formatCgpaDisplay(res.preloaded_cgpa),
+                verified: true,
+                verifyError: '',
+                lockedFields: {
+                  student_name: true,
+                  gender: true,
+                  section: true,
+                  branch: true,
+                  year: true,
+                  cgpa: true,
+                },
+              })
+            } catch {
+              // ignore transient refresh failure
+            }
+          })
+        )
       })
       .finally(() => {
         if (active) setLoadingProfile(false)
@@ -45,7 +84,7 @@ export default function TeamMembersPage() {
     return () => {
       active = false
     }
-  }, [applyLeaderProfile, navigate])
+  }, [applyLeaderProfile, navigate]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const activeMembers = members.slice(0, teamSize)
 
@@ -83,7 +122,7 @@ export default function TeamMembersPage() {
     <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
       <StepProgress current="members" />
 
-      <form onSubmit={handleReviewProceed} className="space-y-6">
+      <form onSubmit={handleReviewProceed} autoComplete="off" className="space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
           <div className="flex items-center gap-3">
             <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#010D47] text-[#00FFFF]">

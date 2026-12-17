@@ -514,12 +514,13 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     wb_u = load_workbook(BytesIO(unreg_resp.content))
     assert wb_u.sheetnames == ["Not_Registered_Students"]
     ws_u = wb_u.active
-    assert [ws_u.cell(row=1, column=c).value for c in range(1, 7)] == [
+    assert [ws_u.cell(row=1, column=c).value for c in range(1, 8)] == [
         "S.No",
         "Registration Number",
         "Student Name",
         "Gender",
         "Section",
+        "CGPA",
         "Registration Status",
     ]
     assert ws_u.max_row == 2

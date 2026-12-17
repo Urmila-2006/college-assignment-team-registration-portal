@@ -131,7 +131,7 @@ def _write_grouped_team_sheet(ws, teams: list[Team]) -> None:
                     m.mobile_number,
                     m.email,
                     m.gender,
-                    float(m.cgpa),
+                    float(m.cgpa) if m.cgpa is not None else "Not Available",
                     m.section,
                     m.github_url,
                     m.linkedin_url,
@@ -149,8 +149,12 @@ def _write_grouped_team_sheet(ws, teams: list[Team]) -> None:
                     horizontal="left" if col_idx in (2, 5, 9, 10) else "center",
                     vertical="center",
                 )
-                if col_idx == 7 and cell.value is not None:
-                    cell.number_format = "0.00"
+                if col_idx == 7 and isinstance(cell.value, (int, float)):
+                    from decimal import Decimal
+                    dec = Decimal(str(m.cgpa)).quantize(Decimal("0.0001"))
+                    cell.number_format = (
+                        "0.00" if dec == dec.quantize(Decimal("0.01")) else "0.00##"
+                    )
                 elif col_idx in (9, 10):
                     _apply_hyperlink_if_url(cell)
             ws.row_dimensions[current_row].height = 20
@@ -184,6 +188,15 @@ def build_registered_students_excel_bytes(db: Session) -> bytes:
     return _to_xlsx_bytes(wb)
 
 
+def _cgpa_excel_value_and_format(cgpa_val) -> tuple[float | str, str | None]:
+    if cgpa_val is None:
+        return "—", None
+    from decimal import Decimal
+    dec = Decimal(str(cgpa_val)).quantize(Decimal("0.0001"))
+    num_fmt = "0.00" if dec == dec.quantize(Decimal("0.01")) else "0.00##"
+    return float(dec), num_fmt
+
+
 def build_not_registered_students_excel_bytes(db: Session) -> bytes:
     headers = [
         "S.No",
@@ -191,6 +204,7 @@ def build_not_registered_students_excel_bytes(db: Session) -> bytes:
         "Student Name",
         "Gender",
         "Section",
+        "CGPA",
         "Registration Status",
     ]
     unregistered = (
@@ -213,6 +227,7 @@ def build_not_registered_students_excel_bytes(db: Session) -> bytes:
         if s.registration_number in seen_regs:
             continue
         seen_regs.add(s.registration_number)
+        cgpa_cell_val, cgpa_num_fmt = _cgpa_excel_value_and_format(s.cgpa)
         ws.append(
             [
                 serial,
@@ -220,6 +235,7 @@ def build_not_registered_students_excel_bytes(db: Session) -> bytes:
                 s.name,
                 s.gender or "",
                 s.section or "",
+                cgpa_cell_val,
                 "Not Registered",
             ]
         )
@@ -233,6 +249,8 @@ def build_not_registered_students_excel_bytes(db: Session) -> bytes:
                 horizontal="left" if col_idx == 3 else "center",
                 vertical="center",
             )
+            if col_idx == 6 and cgpa_num_fmt is not None:
+                cell.number_format = cgpa_num_fmt
         ws.row_dimensions[row_num].height = 20
         serial += 1
         row_num += 1
@@ -263,6 +281,7 @@ def build_complete_student_database_excel_bytes(db: Session) -> bytes:
         "Student Name",
         "Gender",
         "Section",
+        "CGPA",
         "Date of Birth",
         "Registration Status",
     ]
@@ -281,6 +300,7 @@ def build_complete_student_database_excel_bytes(db: Session) -> bytes:
     row_num = 2
     for idx, s in enumerate(students, start=1):
         status_label = "Registered" if s.team_membership is not None else "Not Registered"
+        cgpa_cell_val, cgpa_num_fmt = _cgpa_excel_value_and_format(s.cgpa)
         ws.append(
             [
                 idx,
@@ -288,6 +308,7 @@ def build_complete_student_database_excel_bytes(db: Session) -> bytes:
                 s.name,
                 s.gender or "",
                 s.section or "",
+                cgpa_cell_val,
                 s.date_of_birth.strftime("%d/%m/%Y") if s.date_of_birth else "",
                 status_label,
             ]
@@ -302,6 +323,8 @@ def build_complete_student_database_excel_bytes(db: Session) -> bytes:
                 horizontal="left" if col_idx == 3 else "center",
                 vertical="center",
             )
+            if col_idx == 6 and cgpa_num_fmt is not None:
+                cell.number_format = cgpa_num_fmt
         ws.row_dimensions[row_num].height = 20
         row_num += 1
 

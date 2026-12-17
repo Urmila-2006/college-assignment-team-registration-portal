@@ -3,7 +3,13 @@ from __future__ import annotations
 import colorsys
 import csv
 from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+import hashlib
 from io import BytesIO, StringIO
+import json
+import logging
+from pathlib import Path
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -14,9 +20,17 @@ from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import SessionLocal
-from app.models import Student, TeamMember
-from app.schemas import StudentUploadResponse, StudentUploadRowError
+from app.models import Student, StudentImportLog, TeamMember
+from app.schemas import (
+    StudentDataFileInfo,
+    StudentDataManagementOverview,
+    StudentImportChangePreview,
+    StudentImportLogItem,
+    StudentUploadResponse,
+    StudentUploadRowError,
+)
 from app.security import hash_secret
 from app.services.validation import (
     DUPLICATE_EMAIL_MESSAGE,
@@ -26,17 +40,26 @@ from app.services.validation import (
     SECTION_REGEX,
     VALID_GENDERS,
     VALID_SECTIONS,
+    format_cgpa_display,
     format_dob_ddmmyyyy,
     is_valid_email,
     is_valid_student_name,
+    normalize_branch,
     normalize_email,
     normalize_mobile,
     normalize_name,
     normalize_reg_no,
+    normalize_year,
     parse_flexible_dob,
     resolve_student_group_code,
     validate_cgpa_value,
 )
+
+logger = logging.getLogger(__name__)
+settings = get_settings()
+
+MISSING_CGPA_TOKENS = {"", "-", "--", "na", "n/a", "not available", "nil", "null", "none"}
+SUPPORTED_STUDENT_EXTENSIONS = (".xlsx", ".xlsm", ".csv")
 
 HEADER_ALIASES: dict[str, str] = {
     "registration_number": "registration_number",
@@ -65,6 +88,16 @@ HEADER_ALIASES: dict[str, str] = {
     "email": "email",
     "email_id": "email",
     "cgpa": "cgpa",
+    "gpa": "cgpa",
+    "cumulative_gpa": "cgpa",
+    "branch": "branch",
+    "department": "branch",
+    "dept": "branch",
+    "programme": "branch",
+    "year": "year",
+    "academic_year": "year",
+    "study_year": "year",
+    "yr": "year",
     "section": "section",
     "group": "group_name",
     "group_name": "group_name",
@@ -233,36 +266,47 @@ def _extract_rows_from_csv(file_bytes: bytes) -> list[ParsedRowRecord]:
     return rows
 
 
-def _extract_rows_from_xlsx(file_bytes: bytes) -> list[ParsedRowRecord]:
-    wb = load_workbook(filename=BytesIO(file_bytes), data_only=True)
-    # Prefer the official "All Students" worksheet when present
-    if "All Students" in wb.sheetnames:
-        ws = wb["All Students"]
-    else:
-        matched_sheet = next(
-            (name for name in wb.sheetnames if name.strip().lower() == "all students"),
-            None,
-        )
-        ws = wb[matched_sheet] if matched_sheet else wb.active
-    theme_colors = _extract_theme_colors(wb)
-
-    header_row_idx: int | None = None
-    canonical_headers: list[str] = []
+def _find_header_in_sheet(ws) -> tuple[int | None, list[str]]:
     max_scan = min(ws.max_row, 15)
-
     for r_idx in range(1, max_scan + 1):
         row_cells = [ws.cell(r_idx, c) for c in range(1, ws.max_column + 1)]
         candidate_headers = [_canonical_header(cell.value) for cell in row_cells]
         header_set = set(candidate_headers)
         if {"registration_number", "name", "date_of_birth"}.issubset(header_set):
-            header_row_idx = r_idx
-            canonical_headers = candidate_headers
+            return r_idx, candidate_headers
+    return None, []
+
+
+def _extract_rows_from_xlsx(file_bytes: bytes) -> list[ParsedRowRecord]:
+    wb = load_workbook(filename=BytesIO(file_bytes), data_only=True)
+    # Prefer the official "All Students" worksheet when present, otherwise locate first valid roster sheet
+    candidate_names: list[str] = []
+    for preferred in ("All Students", "Sheet1"):
+        for name in wb.sheetnames:
+            if name.strip().lower() == preferred.lower() and name not in candidate_names:
+                candidate_names.append(name)
+    for name in wb.sheetnames:
+        if name not in candidate_names:
+            candidate_names.append(name)
+
+    ws = None
+    header_row_idx: int | None = None
+    canonical_headers: list[str] = []
+    for sheet_name in candidate_names:
+        candidate_ws = wb[sheet_name]
+        found_row, found_headers = _find_header_in_sheet(candidate_ws)
+        if found_row is not None:
+            ws = candidate_ws
+            header_row_idx = found_row
+            canonical_headers = found_headers
             break
 
-    if header_row_idx is None:
+    if ws is None or header_row_idx is None:
         raise ValueError(
-            "Could not locate header row with registration_number/HTNO, Name, and DoB columns."
+            "Could not locate header row with registration_number/Reg.No/HTNO, Name, and DoB columns."
         )
+
+    theme_colors = _extract_theme_colors(wb)
 
     active_col_indices = [
         idx + 1 for idx, h in enumerate(canonical_headers) if h
@@ -303,12 +347,157 @@ def _normalize_group_value(raw_group: object) -> str | None:
     raise ValueError(f"Invalid group '{raw_group}'. Expected Group A ('A') or Group B ('B').")
 
 
+def _parse_optional_cgpa(raw_cgpa: object) -> tuple[Decimal | None, bool]:
+    """Return (validated_cgpa, was_missing). Raises ValueError on malformed/out-of-range values."""
+    if raw_cgpa is None:
+        return None, True
+    if isinstance(raw_cgpa, (int, float, Decimal)):
+        return validate_cgpa_value(raw_cgpa), False
+    cleaned = str(raw_cgpa).strip()
+    if cleaned.lower() in MISSING_CGPA_TOKENS:
+        return None, True
+    return validate_cgpa_value(cleaned), False
+
+
+def _canonical_decimal(val: Decimal | float | int | None) -> Decimal | None:
+    if val is None:
+        return None
+    return validate_cgpa_value(val)
+
+
+def _compute_file_hash(file_bytes: bytes) -> str:
+    return hashlib.sha256(file_bytes).hexdigest()
+
+
+def _is_student_data_file(path: Path) -> bool:
+    name = path.name
+    if not path.is_file():
+        return False
+    if name.startswith("~$") or name.startswith("."):
+        return False
+    return path.suffix.lower() in SUPPORTED_STUDENT_EXTENSIONS
+
+
+def _looks_like_student_workbook(path: Path) -> bool:
+    try:
+        raw = path.read_bytes()
+        if path.suffix.lower() == ".csv":
+            return len(_extract_rows_from_csv(raw)) >= 0
+        wb = load_workbook(filename=BytesIO(raw), data_only=True, read_only=True)
+        for sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+            for r_idx, row in enumerate(ws.iter_rows(max_row=15, values_only=True), start=1):
+                if not row:
+                    continue
+                header_set = {_canonical_header(v) for v in row}
+                if {"registration_number", "name", "date_of_birth"}.issubset(header_set):
+                    return True
+        return False
+    except Exception:
+        return False
+
+
+def discover_latest_student_data_file(data_dir: Path | None = None) -> Path | None:
+    """Locate the newest student Excel/CSV file inside backend/data/ regardless of filename."""
+    target_dir = data_dir or settings.student_data_dir_path
+    if not target_dir.exists() or not target_dir.is_dir():
+        return None
+
+    candidates = [p for p in target_dir.iterdir() if _is_student_data_file(p)]
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    for candidate in candidates:
+        if _looks_like_student_workbook(candidate):
+            return candidate
+    return candidates[0]
+
+
+def _serialize_import_log(log: StudentImportLog) -> StudentImportLogItem:
+    return StudentImportLogItem(
+        id=log.id,
+        admin_username=log.admin_username,
+        filename=log.filename,
+        file_hash=log.file_hash,
+        source_type=log.source_type,
+        status=log.status,
+        total_rows=log.total_rows,
+        inserted_count=log.inserted_count,
+        updated_count=log.updated_count,
+        unchanged_count=log.unchanged_count,
+        invalid_count=log.invalid_count,
+        duplicate_count=log.duplicate_count,
+        manual_verification_count=log.manual_verification_count,
+        created_at=log.created_at,
+    )
+
+
+def record_student_import_log(
+    db: Session,
+    *,
+    filename: str,
+    file_hash: str | None,
+    source_type: str,
+    admin_id: int | None = None,
+    admin_username: str = "system",
+    summary: StudentUploadResponse | None = None,
+    error_message: str | None = None,
+) -> StudentImportLog:
+    if error_message is not None or summary is None:
+        status_val = "FAILED"
+        details_payload = {"error": error_message or "Import failed."}
+        log = StudentImportLog(
+            admin_id=admin_id,
+            admin_username=admin_username,
+            filename=filename,
+            file_hash=file_hash,
+            source_type=source_type,
+            status=status_val,
+            details=json.dumps(details_payload),
+        )
+    else:
+        status_val = (
+            "PARTIAL"
+            if (summary.invalid_count > 0 or summary.manual_verification_count > 0)
+            else "SUCCESS"
+        )
+        details_payload = {
+            "errors": [e.model_dump() for e in summary.errors[:50]],
+            "manual_verification_rows": [
+                m.model_dump() for m in summary.manual_verification_rows[:50]
+            ],
+            "removed_count": summary.removed_count,
+        }
+        log = StudentImportLog(
+            admin_id=admin_id,
+            admin_username=admin_username,
+            filename=filename,
+            file_hash=file_hash,
+            source_type=source_type,
+            status=status_val,
+            total_rows=summary.total_rows,
+            inserted_count=summary.imported_count,
+            updated_count=summary.updated_count,
+            unchanged_count=summary.unchanged_count,
+            invalid_count=summary.invalid_count,
+            duplicate_count=summary.duplicate_count,
+            manual_verification_count=summary.manual_verification_count,
+            details=json.dumps(details_payload),
+        )
+    db.add(log)
+    db.commit()
+    db.refresh(log)
+    return log
+
+
 def import_students_from_file(
     db: Session,
     filename: str,
     file_bytes: bytes,
     *,
     dry_run: bool = False,
+    replace_missing: bool = False,
 ) -> StudentUploadResponse:
     lower_name = filename.lower()
     if lower_name.endswith(".csv"):
@@ -328,11 +517,15 @@ def import_students_from_file(
         raise ValueError(
             "Missing required column(s): "
             + ", ".join(sorted(missing_cols))
-            + ". Required: registration_number (or HTNO/Redg NO), name, date_of_birth."
+            + ". Required: registration_number (or HTNO/Reg.No), name, date_of_birth."
         )
 
     existing_students: dict[str, Student] = {
         s.registration_number: s for s in db.query(Student).all()
+    }
+    registered_student_ids: set[int] = {
+        sid
+        for (sid,) in db.query(TeamMember.student_id).all()
     }
     email_owners: dict[str, str] = {}
     mobile_owners: dict[str, str] = {}
@@ -351,14 +544,19 @@ def import_students_from_file(
 
     imported_count = 0
     updated_count = 0
+    unchanged_count = 0
     skipped_count = 0
     duplicate_count = 0
     invalid_count = 0
+    removed_count = 0
     group_a_count = 0
     group_b_count = 0
     errors: list[StudentUploadRowError] = []
+    manual_verification_rows: list[StudentUploadRowError] = []
+    preview_changes: list[StudentImportChangePreview] = []
     upsert_rows: list[dict[str, object]] = []
     new_insert_rows: list[dict[str, object]] = []
+    delete_ids: list[int] = []
 
     for record in parsed_rows:
         row_idx = record.row_number
@@ -375,6 +573,13 @@ def import_students_from_file(
             if reg_no in seen_in_file:
                 duplicate_count += 1
                 skipped_count += 1
+                manual_verification_rows.append(
+                    StudentUploadRowError(
+                        row_number=row_idx,
+                        registration_number=reg_no,
+                        error="Duplicate registration number in file; skipped to preserve the first row.",
+                    )
+                )
                 continue
 
             name = normalize_name(raw_name)
@@ -394,6 +599,9 @@ def import_students_from_file(
             section = section_raw if section_raw else None
             if section is not None and not SECTION_REGEX.match(section):
                 raise ValueError("Section must be A1-A6.")
+
+            branch = normalize_branch(row.get("branch"))
+            year = normalize_year(row.get("year"))
 
             explicit_group = _normalize_group_value(row.get("group_name"))
             group_code = resolve_student_group_code(explicit_group, section)
@@ -423,10 +631,7 @@ def import_students_from_file(
                 if owner_reg and owner_reg != reg_no:
                     raise ValueError(DUPLICATE_EMAIL_MESSAGE)
 
-            cgpa_raw = row.get("cgpa")
-            cgpa = None
-            if cgpa_raw is not None and str(cgpa_raw).strip() != "":
-                cgpa = validate_cgpa_value(cgpa_raw)
+            cgpa, cgpa_missing = _parse_optional_cgpa(row.get("cgpa"))
 
             seen_in_file.add(reg_no)
             if email_raw:
@@ -441,17 +646,55 @@ def import_students_from_file(
 
             existing = existing_students.get(reg_no)
             if existing is not None:
-                changed = (
-                    existing.name != name
-                    or existing.date_of_birth != dob
-                    or (gender is not None and existing.gender != gender)
-                    or (group_code is not None and existing.group_name != group_code)
-                    or (section is not None and existing.section != section)
-                    or (mobile_number is not None and existing.mobile_number != mobile_number)
-                    or (email_raw is not None and existing.email != email_raw)
-                    or (cgpa is not None and existing.cgpa != cgpa)
-                )
-                if not changed:
+                existing_cgpa_dec = _canonical_decimal(existing.cgpa)
+                if cgpa is None and "cgpa" in row and existing_cgpa_dec is not None:
+                    manual_verification_rows.append(
+                        StudentUploadRowError(
+                            row_number=row_idx,
+                            registration_number=reg_no,
+                            error=(
+                                "CGPA is blank/unavailable in Excel; preserved existing valid CGPA "
+                                f"({format_cgpa_display(existing_cgpa_dec)})."
+                            ),
+                        )
+                    )
+                elif cgpa is None and "cgpa" in row and existing_cgpa_dec is None:
+                    manual_verification_rows.append(
+                        StudentUploadRowError(
+                            row_number=row_idx,
+                            registration_number=reg_no,
+                            error="CGPA unavailable in Excel (displayed as Not Available).",
+                        )
+                    )
+
+                next_branch = branch if branch is not None else (existing.branch or "CSE")
+                next_year = year if year is not None else (existing.year or "III Year")
+                next_cgpa = cgpa if cgpa is not None else existing_cgpa_dec
+
+                changed_fields: list[str] = []
+                if existing.name != name:
+                    changed_fields.append("name")
+                if existing.date_of_birth != dob:
+                    changed_fields.append("date_of_birth")
+                if gender is not None and existing.gender != gender:
+                    changed_fields.append("gender")
+                if group_code is not None and existing.group_name != group_code:
+                    changed_fields.append("group_name")
+                if section is not None and existing.section != section:
+                    changed_fields.append("section")
+                if existing.branch != next_branch:
+                    changed_fields.append("branch")
+                if existing.year != next_year:
+                    changed_fields.append("year")
+                if mobile_number is not None and existing.mobile_number != mobile_number:
+                    changed_fields.append("mobile_number")
+                if email_raw is not None and existing.email != email_raw:
+                    changed_fields.append("email")
+                if cgpa is not None and existing_cgpa_dec != cgpa:
+                    changed_fields.append("cgpa")
+
+                if not changed_fields:
+                    unchanged_count += 1
                     skipped_count += 1
                     continue
 
@@ -460,6 +703,7 @@ def import_students_from_file(
                     if (existing.date_of_birth != dob and not existing.is_password_set)
                     else existing.password_hash
                 )
+                next_section = section if section is not None else existing.section
                 upsert_rows.append(
                     {
                         "registration_number": reg_no,
@@ -470,13 +714,40 @@ def import_students_from_file(
                         "gender": gender if gender is not None else existing.gender,
                         "mobile_number": mobile_number if mobile_number is not None else existing.mobile_number,
                         "email": email_raw if email_raw is not None else existing.email,
-                        "cgpa": cgpa if cgpa is not None else existing.cgpa,
-                        "section": section if section is not None else existing.section,
+                        "cgpa": next_cgpa,
+                        "branch": next_branch,
+                        "year": next_year,
+                        "section": next_section,
                         "group_name": group_code if group_code is not None else existing.group_name,
                     }
                 )
+                preview_changes.append(
+                    StudentImportChangePreview(
+                        registration_number=reg_no,
+                        name=name,
+                        action="UPDATE",
+                        section=next_section,
+                        branch=next_branch,
+                        year=next_year,
+                        previous_cgpa=float(existing_cgpa_dec) if existing_cgpa_dec is not None else None,
+                        new_cgpa=float(next_cgpa) if next_cgpa is not None else None,
+                        previous_cgpa_display=format_cgpa_display(existing_cgpa_dec),
+                        new_cgpa_display=format_cgpa_display(next_cgpa),
+                        changed_fields=changed_fields,
+                    )
+                )
                 updated_count += 1
             else:
+                if cgpa_missing and "cgpa" in row:
+                    manual_verification_rows.append(
+                        StudentUploadRowError(
+                            row_number=row_idx,
+                            registration_number=reg_no,
+                            error="CGPA unavailable in Excel (stored as Not Available).",
+                        )
+                    )
+                resolved_branch = branch or "CSE"
+                resolved_year = year or "III Year"
                 new_insert_rows.append(
                     {
                         "registration_number": reg_no,
@@ -488,9 +759,26 @@ def import_students_from_file(
                         "mobile_number": mobile_number,
                         "email": email_raw,
                         "cgpa": cgpa,
+                        "branch": resolved_branch,
+                        "year": resolved_year,
                         "section": section,
                         "group_name": group_code,
                     }
+                )
+                preview_changes.append(
+                    StudentImportChangePreview(
+                        registration_number=reg_no,
+                        name=name,
+                        action="INSERT",
+                        section=section,
+                        branch=resolved_branch,
+                        year=resolved_year,
+                        previous_cgpa=None,
+                        new_cgpa=float(cgpa) if cgpa is not None else None,
+                        previous_cgpa_display="Not Available",
+                        new_cgpa_display=format_cgpa_display(cgpa),
+                        changed_fields=["new_record"],
+                    )
                 )
                 imported_count += 1
         except Exception as exc:
@@ -503,54 +791,227 @@ def import_students_from_file(
                 )
             )
 
+    if replace_missing:
+        for reg_no, existing in existing_students.items():
+            if reg_no in seen_in_file:
+                continue
+            if existing.id in registered_student_ids:
+                manual_verification_rows.append(
+                    StudentUploadRowError(
+                        row_number=0,
+                        registration_number=reg_no,
+                        error="Absent from Excel during full replacement, but preserved because student is registered in a team.",
+                    )
+                )
+                continue
+            delete_ids.append(existing.id)
+            preview_changes.append(
+                StudentImportChangePreview(
+                    registration_number=reg_no,
+                    name=existing.name,
+                    action="DELETE",
+                    section=existing.section,
+                    branch=existing.branch,
+                    year=existing.year,
+                    previous_cgpa=float(existing.cgpa) if existing.cgpa is not None else None,
+                    new_cgpa=None,
+                    previous_cgpa_display=format_cgpa_display(existing.cgpa),
+                    new_cgpa_display="Removed",
+                    changed_fields=["removed_missing"],
+                )
+            )
+            removed_count += 1
+
     if new_insert_rows:
         upsert_rows.extend(new_insert_rows)
 
-    if not dry_run and upsert_rows:
-        dialect_name = db.bind.dialect.name if db.bind is not None else ""
-        if dialect_name == "postgresql":
-            chunk_size = 250
-            for start in range(0, len(upsert_rows), chunk_size):
-                batch = upsert_rows[start : start + chunk_size]
-                stmt = pg_insert(Student).values(batch)
-                stmt = stmt.on_conflict_do_update(
-                    index_elements=[Student.registration_number],
-                    set_={
-                        "name": stmt.excluded.name,
-                        "date_of_birth": stmt.excluded.date_of_birth,
-                        "password_hash": stmt.excluded.password_hash,
-                        "gender": stmt.excluded.gender,
-                        "mobile_number": stmt.excluded.mobile_number,
-                        "email": stmt.excluded.email,
-                        "cgpa": stmt.excluded.cgpa,
-                        "section": stmt.excluded.section,
-                        "group_name": stmt.excluded.group_name,
-                        "updated_at": func.now(),
-                    },
-                )
-                db.execute(stmt)
-        else:
-            for item in upsert_rows:
-                existing = existing_students.get(str(item["registration_number"]))
-                if existing is not None:
-                    for key, val in item.items():
-                        setattr(existing, key, val)
+    if not dry_run and (upsert_rows or delete_ids):
+        try:
+            if upsert_rows:
+                dialect_name = db.bind.dialect.name if db.bind is not None else ""
+                if dialect_name == "postgresql":
+                    chunk_size = 250
+                    for start in range(0, len(upsert_rows), chunk_size):
+                        batch = upsert_rows[start : start + chunk_size]
+                        stmt = pg_insert(Student).values(batch)
+                        stmt = stmt.on_conflict_do_update(
+                            index_elements=[Student.registration_number],
+                            set_={
+                                "name": stmt.excluded.name,
+                                "date_of_birth": stmt.excluded.date_of_birth,
+                                "password_hash": stmt.excluded.password_hash,
+                                "gender": stmt.excluded.gender,
+                                "mobile_number": stmt.excluded.mobile_number,
+                                "email": stmt.excluded.email,
+                                "cgpa": stmt.excluded.cgpa,
+                                "branch": stmt.excluded.branch,
+                                "year": stmt.excluded.year,
+                                "section": stmt.excluded.section,
+                                "group_name": stmt.excluded.group_name,
+                                "updated_at": func.now(),
+                            },
+                        )
+                        db.execute(stmt)
                 else:
-                    db.add(Student(**item))
-        db.commit()
+                    for item in upsert_rows:
+                        existing = existing_students.get(str(item["registration_number"]))
+                        if existing is not None:
+                            for key, val in item.items():
+                                setattr(existing, key, val)
+                        else:
+                            db.add(Student(**item))
+            if delete_ids:
+                db.query(Student).filter(Student.id.in_(delete_ids)).delete(
+                    synchronize_session=False
+                )
+            db.commit()
+        except Exception:
+            db.rollback()
+            raise
 
     return StudentUploadResponse(
+        filename=Path(filename).name,
+        dry_run=dry_run,
         total_rows=len(parsed_rows),
         imported_count=imported_count,
         updated_count=updated_count,
         skipped_count=skipped_count,
+        unchanged_count=unchanged_count,
         duplicate_count=duplicate_count,
         invalid_count=invalid_count,
         failed_count=len(errors),
+        manual_verification_count=len(manual_verification_rows),
+        removed_count=removed_count,
         group_a_count=group_a_count,
         group_b_count=group_b_count,
         errors=errors,
+        manual_verification_rows=manual_verification_rows,
+        preview_changes=preview_changes,
     )
+
+
+def get_student_data_management_overview(
+    db: Session,
+    data_dir: Path | None = None,
+) -> StudentDataManagementOverview:
+    target_dir = data_dir or settings.student_data_dir_path
+    total_students = db.query(func.count(Student.id)).scalar() or 0
+    with_cgpa = (
+        db.query(func.count(Student.id))
+        .filter(Student.cgpa.isnot(None))
+        .scalar()
+        or 0
+    )
+    without_cgpa = max(0, int(total_students) - int(with_cgpa))
+
+    recent_logs = (
+        db.query(StudentImportLog)
+        .order_by(StudentImportLog.created_at.desc(), StudentImportLog.id.desc())
+        .limit(10)
+        .all()
+    )
+    last_log = recent_logs[0] if recent_logs else None
+    last_success_log = next(
+        (log for log in recent_logs if log.status in ("SUCCESS", "PARTIAL")),
+        last_log,
+    )
+
+    latest_file = discover_latest_student_data_file(target_dir)
+    if latest_file is None:
+        file_info = StudentDataFileInfo(found=False)
+    else:
+        stat = latest_file.stat()
+        raw_bytes = latest_file.read_bytes()
+        file_hash = _compute_file_hash(raw_bytes)
+        is_new_or_modified = (
+            last_success_log is None or last_success_log.file_hash != file_hash
+        )
+        file_info = StudentDataFileInfo(
+            found=True,
+            filename=latest_file.name,
+            relative_path=f"backend/data/{latest_file.name}",
+            size_bytes=stat.st_size,
+            modified_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
+            file_hash=file_hash,
+            is_new_or_modified=is_new_or_modified,
+        )
+
+    return StudentDataManagementOverview(
+        data_directory="backend/data/",
+        total_students_in_db=int(total_students),
+        students_with_cgpa=int(with_cgpa),
+        students_without_cgpa=int(without_cgpa),
+        latest_data_file=file_info,
+        last_import=_serialize_import_log(last_log) if last_log else None,
+        recent_logs=[_serialize_import_log(log) for log in recent_logs],
+    )
+
+
+def import_latest_from_data_dir(
+    db: Session,
+    *,
+    dry_run: bool = False,
+    replace_missing: bool = False,
+    admin_id: int | None = None,
+    admin_username: str = "system",
+    source_type: str = "DATA_DIR",
+    data_dir: Path | None = None,
+) -> StudentUploadResponse:
+    latest_file = discover_latest_student_data_file(data_dir)
+    if latest_file is None:
+        raise ValueError(
+            "No supported Excel (.xlsx/.xlsm) or CSV file found inside backend/data/."
+        )
+
+    raw_bytes = latest_file.read_bytes()
+    file_hash = _compute_file_hash(raw_bytes)
+    try:
+        summary = import_students_from_file(
+            db,
+            latest_file.name,
+            raw_bytes,
+            dry_run=dry_run,
+            replace_missing=replace_missing,
+        )
+    except Exception as exc:
+        if not dry_run:
+            try:
+                record_student_import_log(
+                    db,
+                    filename=latest_file.name,
+                    file_hash=file_hash,
+                    source_type=source_type,
+                    admin_id=admin_id,
+                    admin_username=admin_username,
+                    error_message=str(exc),
+                )
+            except Exception:
+                logger.exception("Failed recording failed student import log.")
+        raise
+
+    if not dry_run:
+        record_student_import_log(
+            db,
+            filename=latest_file.name,
+            file_hash=file_hash,
+            source_type=source_type,
+            admin_id=admin_id,
+            admin_username=admin_username,
+            summary=summary,
+        )
+        logger.info(
+            "Student Excel import (%s) by %s completed for %s: inserted=%d, updated=%d, unchanged=%d, invalid=%d, duplicate=%d, manual_verify=%d",
+            source_type,
+            admin_username,
+            latest_file.name,
+            summary.imported_count,
+            summary.updated_count,
+            summary.unchanged_count,
+            summary.invalid_count,
+            summary.duplicate_count,
+            summary.manual_verification_count,
+        )
+    return summary
 
 
 def generate_sample_template_xlsx() -> bytes:
@@ -562,7 +1023,8 @@ def generate_sample_template_xlsx() -> bytes:
         "name",
         "date_of_birth",
         "gender",
-        "group_name",
+        "branch",
+        "year",
         "section",
         "mobile_number",
         "email",
@@ -575,11 +1037,12 @@ def generate_sample_template_xlsx() -> bytes:
             "Aarav Sharma",
             "15-08-2006",
             "Male",
-            "A",
-            "",
+            "CSE",
+            "III Year",
+            "A1",
             "9876543210",
             "aarav.sharma@college.edu",
-            8.75,
+            8.7542,
         ]
     )
     ws.append(
@@ -588,11 +1051,12 @@ def generate_sample_template_xlsx() -> bytes:
             "Diya Reddy",
             "22-03-2006",
             "Female",
-            "B",
-            "",
+            "CSE",
+            "III Year",
+            "A4",
             "9876543211",
             "diya.reddy@college.edu",
-            9.10,
+            9.1050,
         ]
     )
     buf = BytesIO()
@@ -601,12 +1065,22 @@ def generate_sample_template_xlsx() -> bytes:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print("Usage: python -m app.services.student_import_service <excel_path>")
-        sys.exit(1)
-    target_path = sys.argv[1]
-    with open(target_path, "rb") as fh:
-        raw_bytes = fh.read()
     with SessionLocal() as session:
-        summary = import_students_from_file(session, target_path, raw_bytes)
+        if len(sys.argv) >= 2:
+            target_path = Path(sys.argv[1])
+            raw_bytes = target_path.read_bytes()
+            file_hash = _compute_file_hash(raw_bytes)
+            summary = import_students_from_file(session, target_path.name, raw_bytes)
+            record_student_import_log(
+                session,
+                filename=target_path.name,
+                file_hash=file_hash,
+                source_type="CLI",
+                admin_username="cli",
+                summary=summary,
+            )
+        else:
+            summary = import_latest_from_data_dir(
+                session, source_type="CLI", admin_username="cli"
+            )
         print(summary.model_dump_json(indent=2))

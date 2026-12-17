@@ -16,20 +16,30 @@
       Roboto, sans-serif;
     background-color: #F5F7FC;
     color: #010D47;
+    overflow-x: clip;
+  }
+
+  /* Prevent automatic viewport zoom on iOS Safari when focusing mobile form controls */
+  @media (max-width: 639px) {
+    input,
+    select,
+    textarea {
+      font-size: 16px;
+    }
   }
 }
 
 @layer components {
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#FF6600] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition duration-150 hover:bg-[#e55a00] focus:outline-none focus:ring-2 focus:ring-[#FF6600]/40 disabled:cursor-not-allowed disabled:opacity-55;
+    @apply inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-2 rounded-xl bg-[#FF6600] px-5 py-2.5 text-sm font-bold text-white shadow-sm transition duration-150 hover:bg-[#e55a00] focus:outline-none focus:ring-2 focus:ring-[#FF6600]/40 disabled:cursor-not-allowed disabled:opacity-55;
   }
 
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl bg-[#010D47] px-5 py-2.5 text-sm font-bold text-white border border-[#010D47] shadow-sm transition duration-150 hover:border-[#00FFFF] hover:bg-[#06186b] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/40 disabled:cursor-not-allowed disabled:opacity-55;
+    @apply inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-2 rounded-xl bg-[#010D47] px-5 py-2.5 text-sm font-bold text-white border border-[#010D47] shadow-sm transition duration-150 hover:border-[#00FFFF] hover:bg-[#06186b] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/40 disabled:cursor-not-allowed disabled:opacity-55;
   }
 
   .btn-outline {
-    @apply inline-flex items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#010D47] transition duration-150 hover:border-[#010D47] hover:bg-[#F5F7FC] focus:outline-none focus:ring-2 focus:ring-[#010D47]/20 disabled:cursor-not-allowed disabled:opacity-55;
+    @apply inline-flex min-h-[44px] sm:min-h-0 items-center justify-center gap-2 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-[#010D47] transition duration-150 hover:border-[#010D47] hover:bg-[#F5F7FC] focus:outline-none focus:ring-2 focus:ring-[#010D47]/20 disabled:cursor-not-allowed disabled:opacity-55;
   }
 
   .portal-card {

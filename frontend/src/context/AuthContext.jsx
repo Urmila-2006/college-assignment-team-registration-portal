@@ -1,4 +1,12 @@
-import { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   api,
   clearAuthSession,
@@ -14,15 +22,39 @@ const DEFAULT_PORTAL_STATUS = {
   message: null,
 }
 
+function clearAllTeamDrafts() {
+  try {
+    for (const store of [window.sessionStorage, window.localStorage]) {
+      if (!store) continue
+      const keysToRemove = []
+      for (let i = 0; i < store.length; i += 1) {
+        const k = store.key(i)
+        if (k && k.startsWith('college_team_draft_')) {
+          keysToRemove.push(k)
+        }
+      }
+      keysToRemove.forEach((k) => store.removeItem(k))
+    }
+  } catch {
+    // ignore storage errors
+  }
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
   const [authError, setAuthError] = useState('')
   const [portalStatus, setPortalStatus] = useState(DEFAULT_PORTAL_STATUS)
+  const lastStatusCheckRef = useRef(0)
 
-  const checkPortalStatus = useCallback(async () => {
+  const checkPortalStatus = useCallback(async (force = false) => {
+    const now = Date.now()
+    if (!force && lastStatusCheckRef.current > 0 && now - lastStatusCheckRef.current < 5000) {
+      return null
+    }
     try {
       const statusRes = await api.getPortalStatus()
+      lastStatusCheckRef.current = Date.now()
       setPortalStatus(statusRes)
       return statusRes
     } catch {
@@ -94,8 +126,9 @@ export function AuthProvider({ children }) {
     }
   }, [])
 
-  const loginStudent = async (registrationNumber, password) => {
+  const loginStudent = useCallback(async (registrationNumber, password) => {
     clearAuthSession()
+    clearAllTeamDrafts()
     const res = await api.studentLogin(registrationNumber, password)
     if (res.access_token) {
       setAuthSession(res.access_token, 'student')
@@ -103,9 +136,9 @@ export function AuthProvider({ children }) {
     setUser(res.user)
     setPortalStatus(DEFAULT_PORTAL_STATUS)
     return res.user
-  }
+  }, [])
 
-  const loginAdmin = async (username, password) => {
+  const loginAdmin = useCallback(async (username, password) => {
     clearAuthSession()
     const res = await api.adminLogin(username, password)
     if (res.access_token) {
@@ -113,34 +146,44 @@ export function AuthProvider({ children }) {
     }
     setUser(res.user)
     return res.user
-  }
+  }, [])
 
-  const logout = async () => {
+  const logout = useCallback(async () => {
     try {
       await api.logout()
     } finally {
       clearAuthSession()
+      clearAllTeamDrafts()
       setUser(null)
     }
-  }
+  }, [])
 
-  return (
-    <AuthContext.Provider
-      value={{
-        user,
-        loading,
-        authError,
-        portalStatus,
-        checkPortalStatus,
-        refreshSession,
-        loginStudent,
-        loginAdmin,
-        logout,
-      }}
-    >
-      {children}
-    </AuthContext.Provider>
+  const value = useMemo(
+    () => ({
+      user,
+      loading,
+      authError,
+      portalStatus,
+      checkPortalStatus,
+      refreshSession,
+      loginStudent,
+      loginAdmin,
+      logout,
+    }),
+    [
+      user,
+      loading,
+      authError,
+      portalStatus,
+      checkPortalStatus,
+      refreshSession,
+      loginStudent,
+      loginAdmin,
+      logout,
+    ]
   )
+
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
 export function useAuth() {

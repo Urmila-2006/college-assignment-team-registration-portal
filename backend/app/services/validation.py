@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 
 SECTION_TO_GROUP: dict[str, str] = {
     "A1": "Group A",
@@ -41,8 +41,10 @@ REG_NO_REGEX = re.compile(r"^[0-9]{5}[A-Z0-9]{5}$")
 NAME_REGEX = re.compile(r"^[A-Za-z][A-Za-z .'-]{0,99}$")
 EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 MOBILE_REGEX = re.compile(r"^[6-9][0-9]{9}$")
-CGPA_REGEX = re.compile(r"^(?:10(?:\.0{1,2})?|[0-9](?:\.[0-9]{1,2})?)$")
+CGPA_REGEX = re.compile(r"^(?:10(?:\.0{1,4})?|[0-9](?:\.[0-9]{1,4})?)$")
 SECTION_REGEX = re.compile(r"^(A1|A2|A3|A4|A5|A6)$")
+BRANCH_REGEX = re.compile(r"^[A-Za-z][A-Za-z0-9 &()./-]{1,39}$")
+YEAR_REGEX = re.compile(r"^(?:I|II|III|IV|[1-4])(?:-[12]|st|nd|rd|th)?(?:\s+Year)?$", re.IGNORECASE)
 GITHUB_REGEX = re.compile(
     r"^https://(?:www\.)?github\.com/[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/?$"
 )
@@ -292,13 +294,51 @@ def format_dob_ddmmyyyy(dob: date) -> str:
 
 
 def validate_cgpa_value(value: Decimal | float | int | str) -> Decimal:
-    raw = str(value).strip()
+    if isinstance(value, float):
+        raw = f"{value:.4f}"
+    else:
+        raw = str(value).strip()
     if isinstance(value, str) and not CGPA_REGEX.match(raw):
-        raise ValueError("CGPA must be between 0.00 and 10.00 with up to 2 decimal places.")
+        raise ValueError("CGPA must be between 0.00 and 10.00 with up to 4 decimal places.")
     try:
-        dec = Decimal(raw).quantize(Decimal("0.01"))
+        dec = Decimal(raw).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
     except Exception as exc:
         raise ValueError("CGPA must be a valid decimal number.") from exc
-    if dec < Decimal("0.00") or dec > Decimal("10.00"):
+    if dec < Decimal("0.0000") or dec > Decimal("10.0000"):
         raise ValueError("CGPA must be between 0.00 and 10.00.")
     return dec
+
+
+def format_cgpa_display(value: Decimal | float | int | str | None) -> str:
+    if value is None or str(value).strip() == "":
+        return "Not Available"
+    dec = Decimal(str(value)).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
+    text_val = f"{dec:.4f}".rstrip("0")
+    if "." in text_val:
+        whole, frac = text_val.split(".", 1)
+        if len(frac) < 2:
+            frac = frac.ljust(2, "0")
+        return f"{whole}.{frac}"
+    return f"{text_val}.00"
+
+
+def normalize_branch(value: object | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = " ".join(str(value).strip().split())
+    if not cleaned:
+        return None
+    if not BRANCH_REGEX.match(cleaned):
+        raise ValueError(f"Invalid branch '{value}'. Expected e.g. CSE.")
+    return cleaned.upper() if len(cleaned) <= 5 else cleaned
+
+
+def normalize_year(value: object | None) -> str | None:
+    if value is None:
+        return None
+    cleaned = " ".join(str(value).strip().split())
+    if not cleaned:
+        return None
+    if not YEAR_REGEX.match(cleaned):
+        raise ValueError(f"Invalid year '{value}'. Expected e.g. III Year or III.")
+    return cleaned

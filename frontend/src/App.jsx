@@ -1,3 +1,4 @@
+import { Suspense, lazy } from 'react'
 import { BrowserRouter, Navigate, Outlet, Route, Routes } from 'react-router-dom'
 import { AuthProvider } from './context/AuthContext'
 import { TeamDraftProvider } from './context/TeamDraftContext'
@@ -7,23 +8,37 @@ import AdminLayout from './components/AdminLayout'
 import StudentLayout from './components/StudentLayout'
 import { AdminRoute, StudentRoute } from './components/ProtectedRoute'
 
-import StudentLoginPage from './pages/student/StudentLoginPage'
-import RulesPage from './pages/student/RulesPage'
-import TeamSizePage from './pages/student/TeamSizePage'
-import TeamMembersPage from './pages/student/TeamMembersPage'
-import TeamReviewPage from './pages/student/TeamReviewPage'
-import TermsPage from './pages/student/TermsPage'
-import SubmissionSuccessPage from './pages/student/SubmissionSuccessPage'
-import TeamStatusPage from './pages/student/TeamStatusPage'
+const StudentLoginPage = lazy(() => import('./pages/student/StudentLoginPage'))
+const RulesPage = lazy(() => import('./pages/student/RulesPage'))
+const TeamSizePage = lazy(() => import('./pages/student/TeamSizePage'))
+const TeamMembersPage = lazy(() => import('./pages/student/TeamMembersPage'))
+const TeamReviewPage = lazy(() => import('./pages/student/TeamReviewPage'))
+const TermsPage = lazy(() => import('./pages/student/TermsPage'))
+const SubmissionSuccessPage = lazy(() => import('./pages/student/SubmissionSuccessPage'))
+const TeamStatusPage = lazy(() => import('./pages/student/TeamStatusPage'))
 
-import AdminLoginPage from './pages/admin/AdminLoginPage'
-import AdminDashboardPage from './pages/admin/AdminDashboardPage'
-import AdminStudentsPage from './pages/admin/AdminStudentsPage'
-import AdminUploadPage from './pages/admin/AdminUploadPage'
-import AdminTeamsPage from './pages/admin/AdminTeamsPage'
-import AdminTeamDetailsPage from './pages/admin/AdminTeamDetailsPage'
-import AdminReportsPage from './pages/admin/AdminReportsPage'
-import AdminServerPage from './pages/admin/AdminServerPage'
+const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage'))
+const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage'))
+const AdminStudentsPage = lazy(() => import('./pages/admin/AdminStudentsPage'))
+const AdminUploadPage = lazy(() => import('./pages/admin/AdminUploadPage'))
+const AdminTeamsPage = lazy(() => import('./pages/admin/AdminTeamsPage'))
+const AdminTeamDetailsPage = lazy(() => import('./pages/admin/AdminTeamDetailsPage'))
+const AdminReportsPage = lazy(() => import('./pages/admin/AdminReportsPage'))
+const AdminServerPage = lazy(() => import('./pages/admin/AdminServerPage'))
+const AdminFacultyPage = lazy(() => import('./pages/admin/AdminFacultyPage'))
+const AdminFacultyDetailsPage = lazy(() => import('./pages/admin/AdminFacultyDetailsPage'))
+
+function RouteLoadingFallback() {
+  return (
+    <div className="mx-auto max-w-5xl px-4 py-12 sm:px-6">
+      <div className="portal-card p-6 space-y-4">
+        <div className="skeleton h-6 w-48 rounded-lg" />
+        <div className="skeleton h-4 w-full rounded-md" />
+        <div className="skeleton h-4 w-3/4 rounded-md" />
+      </div>
+    </div>
+  )
+}
 
 function PublicLayout() {
   return (
@@ -42,7 +57,8 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         <TeamDraftProvider>
-          <Routes>
+          <Suspense fallback={<RouteLoadingFallback />}>
+            <Routes>
             {/* Public Routes (Top Navbar Layout) */}
             <Route element={<PublicLayout />}>
               <Route path="/" element={<Navigate to="/login" replace />} />
@@ -119,10 +135,13 @@ export default function App() {
               <Route path="/admin/teams/:teamId" element={<AdminTeamDetailsPage />} />
               <Route path="/admin/reports" element={<AdminReportsPage />} />
               <Route path="/admin/server" element={<AdminServerPage />} />
+              <Route path="/admin/faculty" element={<AdminFacultyPage />} />
+              <Route path="/admin/faculty/:facultyId" element={<AdminFacultyDetailsPage />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/login" replace />} />
-          </Routes>
+            </Routes>
+          </Suspense>
         </TeamDraftProvider>
       </AuthProvider>
     </BrowserRouter>

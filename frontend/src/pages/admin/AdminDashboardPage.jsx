@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   FileSpreadsheet,
+  GraduationCap,
+  Layers,
   Mail,
   RefreshCw,
   Send,
@@ -20,6 +22,7 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 
 export default function AdminDashboardPage() {
   const [stats, setStats] = useState(null)
+  const [facultyOverview, setFacultyOverview] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [retryingEmails, setRetryingEmails] = useState(false)
@@ -32,9 +35,11 @@ export default function AdminDashboardPage() {
 
   const loadStats = useCallback(() => {
     setLoading(true)
-    api
-      .getAdminStats()
-      .then(setStats)
+    Promise.all([api.getAdminStats(), api.getFacultyOverview().catch(() => null)])
+      .then(([stData, facData]) => {
+        setStats(stData)
+        setFacultyOverview(facData)
+      })
       .catch((err) => setError(err.message || 'Failed to load dashboard statistics.'))
       .finally(() => setLoading(false))
   }, [])
@@ -315,8 +320,135 @@ export default function AdminDashboardPage() {
         )}
       </div>
 
+      {/* Faculty Management & Allocation Overview */}
+      <div className="portal-card p-6 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-[#010D47] text-[#00FFFF]">
+              <GraduationCap className="h-5 w-5" />
+            </div>
+            <div>
+              <h2 className="text-base font-bold text-[#010D47]">
+                Faculty Management &amp; Team Allocation
+              </h2>
+              <p className="text-xs text-slate-500">
+                Live faculty workload, 2P/3P/4P team allocation counts, and unallocated teams.
+              </p>
+            </div>
+          </div>
+          <Link to="/admin/faculty" className="btn-secondary py-2 px-4 text-xs sm:text-sm">
+            <Layers className="h-4 w-4 text-[#00FFFF]" />
+            Open Faculty Management
+          </Link>
+        </div>
+
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+          {[
+            { label: 'Total Faculty Records', val: stats.total_faculty ?? facultyOverview?.total_faculty ?? 0 },
+            { label: 'Active Faculty', val: stats.active_faculty ?? facultyOverview?.active_faculty ?? 0 },
+            { label: 'Total Allocated Teams', val: stats.total_allocated_teams ?? facultyOverview?.total_allocated_teams ?? 0 },
+            { label: 'Unallocated Teams', val: stats.unallocated_teams ?? facultyOverview?.unallocated_teams ?? 0 },
+            { label: 'Total 2P Teams', val: stats.two_member_teams ?? 0 },
+            { label: 'Total 3P Teams', val: stats.three_member_teams ?? 0 },
+            { label: 'Total 4P Teams', val: stats.four_member_teams ?? 0 },
+            { label: 'Students Under Faculty', val: stats.total_students_under_faculty ?? facultyOverview?.total_students_under_faculty ?? 0 },
+          ].map((item) => (
+            <div key={item.label} className="rounded-2xl border border-slate-200 bg-[#F5F7FC] p-3.5">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-slate-500">{item.label}</p>
+              <p className="mt-1 text-2xl font-black text-[#010D47]">{item.val}</p>
+            </div>
+          ))}
+        </div>
+
+        {facultyOverview && (
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 pt-2">
+            {/* Faculty Workload Chart */}
+            <div className="rounded-2xl border border-slate-200 p-4 space-y-3">
+              <h3 className="text-sm font-bold text-[#010D47]">
+                Faculty-wise Team Allocation &amp; Workload Comparison
+              </h3>
+              {facultyOverview.faculty_workload.filter((f) => f.total_teams > 0).length === 0 ? (
+                <p className="text-xs text-slate-500 py-4">
+                  No teams allocated to faculty members yet.
+                </p>
+              ) : (
+                <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
+                  {(() => {
+                    const topList = facultyOverview.faculty_workload
+                      .filter((f) => f.total_teams > 0)
+                      .slice(0, 10)
+                    const maxT = Math.max(1, ...topList.map((x) => x.total_teams))
+                    return topList.map((f) => (
+                      <div key={f.id} className="space-y-1">
+                        <div className="flex justify-between text-xs">
+                          <Link to={`/admin/faculty/${f.id}`} className="font-bold text-[#010D47] hover:text-[#FF6600] truncate max-w-[60%]">
+                            {f.name}
+                          </Link>
+                          <span className="font-semibold text-slate-600">
+                            {f.total_teams} teams ({f.total_students} students)
+                          </span>
+                        </div>
+                        <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className="h-full rounded-full bg-[#010D47]"
+                            style={{ width: `${Math.round((f.total_teams / maxT) * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))
+                  })()}
+                </div>
+              )}
+            </div>
+
+            {/* 2P/3P/4P Distribution & Faculty Without Assigned Teams */}
+            <div className="rounded-2xl border border-slate-200 p-4 space-y-3">
+              <h3 className="text-sm font-bold text-[#010D47]">
+                2P vs 3P vs 4P Team Distribution ({facultyOverview.faculty_without_teams.length} Faculty Without Teams)
+              </h3>
+              {(() => {
+                const denom = Math.max(1, stats.total_teams || 0)
+                return (
+                  <div className="space-y-2.5">
+                    {[
+                      { label: '2P Teams', val: stats.two_member_teams, bar: 'bg-[#010D47]' },
+                      { label: '3P Teams', val: stats.three_member_teams, bar: 'bg-[#FF6600]' },
+                      { label: '4P Teams', val: stats.four_member_teams, bar: 'bg-emerald-600' },
+                    ].map((d) => (
+                      <div key={d.label} className="space-y-1">
+                        <div className="flex justify-between text-xs font-semibold">
+                          <span>{d.label}</span>
+                          <span>{d.val}</span>
+                        </div>
+                        <div className="h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                          <div
+                            className={`h-full rounded-full ${d.bar}`}
+                            style={{ width: `${Math.round((d.val / denom) * 100)}%` }}
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )
+              })()}
+            </div>
+          </div>
+        )}
+      </div>
+
       {/* Quick Navigation */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <Link
+          to="/admin/faculty"
+          className="portal-card p-5 hover:border-[#010D47] hover:shadow-md transition"
+        >
+          <h2 className="text-base font-bold text-[#010D47]">
+            Faculty Management →
+          </h2>
+          <p className="mt-1 text-xs text-slate-500">
+            Manage faculty master list, assign 2P/3P/4P teams, and export PDF/Excel reports.
+          </p>
+        </Link>
         <Link
           to="/admin/students"
           className="portal-card p-5 hover:border-[#010D47] hover:shadow-md transition"

@@ -56,7 +56,7 @@ export const NAME_REGEX = /^[A-Za-z][A-Za-z .'-]{0,99}$/
 export const DOB_REGEX = /^(0[1-9]|[12][0-9]|3[01])[/-](0[1-9]|1[0-2])[/-](\d{4})$/
 export const MOBILE_REGEX = /^[6-9][0-9]{9}$/
 export const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
-export const CGPA_REGEX = /^(?:10(?:\.0{1,2})?|[0-9](?:\.[0-9]{1,2})?)$/
+export const CGPA_REGEX = /^(?:10(?:\.0{1,4})?|[0-9](?:\.[0-9]{1,4})?)$/
 export const SECTION_REGEX = /^(A1|A2|A3|A4|A5|A6)$/
 export const GITHUB_REGEX =
   /^https:\/\/(?:www\.)?github\.com\/[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/?$/
@@ -165,6 +165,18 @@ export function isValidCgpa(value) {
   return !Number.isNaN(num) && num >= 0 && num <= 10
 }
 
+export function formatCgpaDisplay(value, fallback = 'Not Available') {
+  if (value === null || value === undefined) return fallback
+  const raw = String(value).trim()
+  if (!raw || raw.toLowerCase() === 'not available') return fallback
+  const num = Number(raw)
+  if (Number.isNaN(num)) return fallback
+  const fixed = num.toFixed(4).replace(/0+$/, '')
+  const [whole, frac = ''] = fixed.split('.')
+  const paddedFrac = frac.length < 2 ? frac.padEnd(2, '0') : frac
+  return `${whole}.${paddedFrac}`
+}
+
 export function isValidStudentName(value) {
   const cleaned = normalizeName(value)
   return cleaned.length >= 2 && NAME_REGEX.test(cleaned)
@@ -178,6 +190,9 @@ export function emptyMemberDraft() {
     mobile_number: '',
     email: '',
     cgpa: '',
+    cgpa_display: '',
+    branch: '',
+    year: '',
     section: '',
     github_url: '',
     linkedin_url: '',
@@ -224,15 +239,12 @@ export function validateMemberField(member) {
   } else if (member.contactErrors?.email) {
     errors.email = member.contactErrors.email
   }
-  if (
-    member.cgpa === '' ||
-    member.cgpa === null ||
-    !isValidCgpa(member.cgpa) ||
-    Number.isNaN(cgpaNum) ||
-    cgpaNum < 0 ||
-    cgpaNum > 10
-  ) {
-    errors.cgpa = 'CGPA must be a valid score from 0.00 to 10.00 (up to 2 decimals).'
+  const hasCgpa =
+    member.cgpa !== '' && member.cgpa !== null && member.cgpa !== undefined
+  if (hasCgpa && (!isValidCgpa(member.cgpa) || Number.isNaN(cgpaNum) || cgpaNum < 0 || cgpaNum > 10)) {
+    errors.cgpa = 'CGPA must be a valid score from 0.00 to 10.00 (up to 4 decimals).'
+  } else if (!hasCgpa && !member.verified) {
+    errors.cgpa = 'CGPA is populated automatically after student verification.'
   }
   if (!SECTION_REGEX.test(section)) {
     errors.section = 'Select a section (A1–A6).'

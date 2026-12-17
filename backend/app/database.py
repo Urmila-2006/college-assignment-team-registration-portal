@@ -1,6 +1,7 @@
 from collections.abc import Generator
+import time
 
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -14,6 +15,12 @@ REQUIRED_TABLES = (
     "team_counters",
     "admins",
     "terms_acceptance",
+    "faculties",
+    "faculty_subject_allocations",
+    "faculty_team_allocations",
+    "allocation_history",
+    "faculty_audit_logs",
+    "student_import_logs",
 )
 
 engine = create_engine(
@@ -26,6 +33,18 @@ engine = create_engine(
     pool_recycle=settings.DB_POOL_RECYCLE,
     future=True,
 )
+
+
+@event.listens_for(engine, "connect")
+def _configure_pg_connection(dbapi_connection, _connection_record) -> None:
+    if engine.dialect.name == "postgresql" and settings.DB_STATEMENT_TIMEOUT_MS > 0:
+        cursor = dbapi_connection.cursor()
+        try:
+            cursor.execute(
+                f"SET statement_timeout = {int(settings.DB_STATEMENT_TIMEOUT_MS)}"
+            )
+        finally:
+            cursor.close()
 
 SessionLocal = sessionmaker(
     bind=engine,
@@ -45,17 +64,38 @@ def import_all_models() -> None:
     import app.models  # noqa: F401
 
 
+_SCHEMA_CHECK_TTL_SECONDS = 30.0
+_last_schema_ok_at: float = 0.0
+_last_schema_missing: list[str] = list(REQUIRED_TABLES)
+
+
 def verify_database_connection() -> dict:
-    """Check PostgreSQL connectivity and verify required tables without exposing credentials."""
+    """Check PostgreSQL connectivity (live SELECT 1) and required tables without exposing credentials."""
+    global _last_schema_ok_at, _last_schema_missing
     import_all_models()
     target = settings.safe_database_target
+    now = time.monotonic()
+    need_schema_check = (now - _last_schema_ok_at) >= _SCHEMA_CHECK_TTL_SECONDS or bool(
+        _last_schema_missing
+    )
     try:
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
-            rows = conn.execute(
-                text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
-            ).fetchall()
-            existing_tables = {row[0] for row in rows}
+            if need_schema_check:
+                if engine.dialect.name == "sqlite":
+                    rows = conn.execute(
+                        text("SELECT name FROM sqlite_master WHERE type='table'")
+                    ).fetchall()
+                else:
+                    rows = conn.execute(
+                        text("SELECT tablename FROM pg_tables WHERE schemaname = 'public'")
+                    ).fetchall()
+                existing_tables = {row[0] for row in rows}
+                _last_schema_missing = [
+                    t for t in REQUIRED_TABLES if t not in existing_tables
+                ]
+                _last_schema_ok_at = now if not _last_schema_missing else 0.0
+            missing = list(_last_schema_missing)
     except Exception as exc:
         msg = str(exc)
         if "10061" in msg or "Connection refused" in msg or "Can't create a connection" in msg:
@@ -76,7 +116,6 @@ def verify_database_connection() -> dict:
             "message": hint,
         }
 
-    missing = [t for t in REQUIRED_TABLES if t not in existing_tables]
     if missing:
         return {
             "connected": True,
@@ -102,3 +141,7 @@ def get_db() -> Generator[Session, None, None]:
         yield db
     finally:
         db.close()
+
+
+def dispose_engine() -> None:
+    engine.dispose()

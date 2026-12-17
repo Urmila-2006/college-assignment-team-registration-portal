@@ -7,6 +7,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import desc, select
 from sqlalchemy.orm import Session
 
+from app.cache import cache_delete, cache_get_json, cache_set_json
 from app.config import get_settings
 from app.database import verify_database_connection
 from app.models import Admin, PortalServerConfig, ServerControlAuditLog
@@ -19,6 +20,8 @@ from app.schemas import (
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
+
+PORTAL_STATUS_CACHE_KEY = "portal:availability:v1"
 
 STUDENT_PORTAL_MAINTENANCE_MESSAGE = (
     "The Student Portal is currently unavailable. Please contact the administrator or try again later."
@@ -68,15 +71,29 @@ def get_or_create_portal_config(
     return cfg
 
 
+def invalidate_portal_availability_cache() -> None:
+    cache_delete(PORTAL_STATUS_CACHE_KEY)
+
+
 def get_portal_availability(db: Session) -> PortalAvailabilityResponse:
+    cached = cache_get_json(PORTAL_STATUS_CACHE_KEY)
+    if isinstance(cached, dict) and "portal_status" in cached:
+        return PortalAvailabilityResponse(**cached)
+
     cfg = get_or_create_portal_config(db)
     portal_status = (cfg.portal_status or "RUNNING").upper()
     available = portal_status == "RUNNING"
-    return PortalAvailabilityResponse(
+    result = PortalAvailabilityResponse(
         portal_status=portal_status,
         available=available,
         message=None if available else STUDENT_PORTAL_MAINTENANCE_MESSAGE,
     )
+    cache_set_json(
+        PORTAL_STATUS_CACHE_KEY,
+        result.model_dump(),
+        settings.CACHE_PORTAL_STATUS_TTL_SECONDS,
+    )
+    return result
 
 
 def ensure_student_portal_available(db: Session) -> None:
@@ -195,6 +212,8 @@ def trigger_server_start(db: Session, admin: Admin) -> ServerActionResponse:
         f"Student Portal started by administrator '{admin.username}'.",
     )
     db.commit()
+    invalidate_portal_availability_cache()
+    cache_delete("admin:stats:v1")
 
     return ServerActionResponse(
         ok=True,
@@ -229,6 +248,8 @@ def trigger_server_stop(db: Session, admin: Admin) -> ServerActionResponse:
         f"Student Portal stopped by administrator '{admin.username}'.",
     )
     db.commit()
+    invalidate_portal_availability_cache()
+    cache_delete("admin:stats:v1")
 
     return ServerActionResponse(
         ok=True,

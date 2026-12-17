@@ -1,18 +1,23 @@
 from __future__ import annotations
 
+from decimal import Decimal
 import json
 import logging
 
 from fastapi import HTTPException, status
-from sqlalchemy import delete, func, select
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import delete, func, select, text
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session, joinedload
+
+from app.cache import cache_delete
 
 logger = logging.getLogger(__name__)
 
 from app.models import (
     Admin,
+    AllocationHistory,
     EmailLog,
+    FacultyTeamAllocation,
     Student,
     Team,
     TeamClearAuditLog,
@@ -38,11 +43,13 @@ from app.services.validation import (
     TEAM_BATCH_COUNTER_KEY,
     TEAM_BATCH_PREFIX,
     build_terms_confirmation_text,
+    format_cgpa_display,
     get_group_for_section,
     normalize_email,
     normalize_mobile,
     normalize_reg_no,
     resolve_student_group_display,
+    validate_cgpa_value,
 )
 
 
@@ -95,6 +102,9 @@ def serialize_team(team: Team) -> TeamResponse:
         pending_count=sum(1 for l in email_log_items if l.status == "PENDING"),
     )
 
+    alloc = getattr(team, "faculty_allocation", None)
+    alloc_faculty = getattr(alloc, "faculty", None) if alloc is not None else None
+
     return TeamResponse(
         id=team.id,
         team_number=team.team_number,
@@ -102,6 +112,9 @@ def serialize_team(team: Team) -> TeamResponse:
         team_size=team.team_size,
         leader_name=leader_member.student_name,
         leader_registration_number=leader_member.registration_number,
+        allocated_faculty_id=alloc_faculty.id if alloc_faculty else None,
+        allocated_faculty_name=alloc_faculty.name if alloc_faculty else None,
+        allocated_faculty_code=alloc_faculty.faculty_code if alloc_faculty else None,
         is_locked=team.is_locked,
         submitted_at=team.submitted_at,
         members=[
@@ -114,7 +127,10 @@ def serialize_team(team: Team) -> TeamResponse:
                 gender=m.gender,
                 mobile_number=m.mobile_number,
                 email=m.email,
-                cgpa=float(m.cgpa),
+                cgpa=float(m.cgpa) if m.cgpa is not None else None,
+                cgpa_display=format_cgpa_display(m.cgpa),
+                branch=(m.student.branch if getattr(m, "student", None) and m.student.branch else "CSE"),
+                year=(m.student.year if getattr(m, "student", None) and m.student.year else "III Year"),
                 section=m.section,
                 group_name=m.group_name,
                 github_url=m.github_url,
@@ -135,6 +151,7 @@ def get_student_team(db: Session, student_id: int) -> Team | None:
             joinedload(TeamMember.team).joinedload(Team.members).joinedload(TeamMember.student),
             joinedload(TeamMember.team).joinedload(Team.terms_acceptance),
             joinedload(TeamMember.team).joinedload(Team.email_logs),
+            joinedload(TeamMember.team).joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
         )
         .populate_existing()
         .filter(TeamMember.student_id == student_id)
@@ -165,12 +182,13 @@ def find_contact_conflicts(
 
     norm_email = normalize_email(email)
     if norm_email:
+        # Match functional lower(email) index directly (values are stored trimmed & lowercased)
         tm_email_query = select(TeamMember.id).where(
-            func.lower(func.trim(TeamMember.email)) == norm_email
+            func.lower(TeamMember.email) == norm_email
         )
         st_email_query = select(Student.id).where(
             Student.email.isnot(None),
-            func.lower(func.trim(Student.email)) == norm_email,
+            func.lower(Student.email) == norm_email,
         )
         if exclude_student_id is not None:
             tm_email_query = tm_email_query.where(TeamMember.student_id != exclude_student_id)
@@ -269,6 +287,10 @@ def verify_member_eligibility(
         preloaded_section=student.section,
         preloaded_group=preloaded_group,
         preloaded_gender=student.gender,
+        preloaded_cgpa=float(student.cgpa) if student.cgpa is not None else None,
+        preloaded_cgpa_display=format_cgpa_display(student.cgpa),
+        preloaded_branch=student.branch or "CSE",
+        preloaded_year=student.year or "III Year",
     )
 
 
@@ -312,8 +334,9 @@ def submit_team(
                 detail=detail_msg,
             )
 
-        # Always resolve authoritative student identity (name, gender & section) from DB records
+        # Always resolve authoritative student identity (name, gender, section & CGPA) from DB records
         resolved_sections: dict[str, str] = {}
+        resolved_cgpas: dict[str, Decimal | None] = {}
         for idx, member in enumerate(req.members, start=1):
             db_student = students_by_reg[member.registration_number]
             if db_student.gender not in VALID_GENDERS:
@@ -353,6 +376,24 @@ def submit_team(
                         ),
                     )
             resolved_sections[member.registration_number] = effective_section
+
+            if db_student.cgpa is not None:
+                official_cgpa = validate_cgpa_value(db_student.cgpa)
+                if member.cgpa is not None:
+                    submitted_cgpa = validate_cgpa_value(member.cgpa)
+                    if abs(submitted_cgpa - official_cgpa) > Decimal("0.0001"):
+                        raise HTTPException(
+                            status_code=status.HTTP_400_BAD_REQUEST,
+                            detail=(
+                                f"Member {idx} ({member.registration_number}): CGPA is read-only "
+                                f"and must match college records ({format_cgpa_display(official_cgpa)})."
+                            ),
+                        )
+                resolved_cgpas[member.registration_number] = official_cgpa
+            else:
+                resolved_cgpas[member.registration_number] = (
+                    validate_cgpa_value(member.cgpa) if member.cgpa is not None else None
+                )
 
         db_genders = {students_by_reg[r].gender for r in reg_numbers}
         if "Male" not in db_genders or "Female" not in db_genders:
@@ -449,36 +490,28 @@ def submit_team(
 
         group_name = get_group_for_section(resolved_sections[req.members[0].registration_number])
 
-        # Atomic global counter lock inside the same DB transaction (24CSE001 series)
-        counter = (
-            db.execute(
-                select(TeamCounter)
-                .where(TeamCounter.group_name == TEAM_BATCH_COUNTER_KEY)
-                .with_for_update()
-            )
-            .scalars()
-            .first()
-        )
-        if counter is None:
+        # Atomic SQL increment inside transaction (24CSE001 series)
+        inc_row = db.execute(
+            text(
+                "UPDATE team_counters "
+                "SET last_number = last_number + 1 "
+                "WHERE group_name = :k "
+                "RETURNING prefix, last_number"
+            ),
+            {"k": TEAM_BATCH_COUNTER_KEY},
+        ).first()
+
+        if inc_row is None:
             counter = TeamCounter(
                 group_name=TEAM_BATCH_COUNTER_KEY,
                 prefix=TEAM_BATCH_PREFIX,
-                last_number=_highest_team_batch_seq(db),
+                last_number=_highest_team_batch_seq(db) + 1,
             )
             db.add(counter)
             db.flush()
-            counter = (
-                db.execute(
-                    select(TeamCounter)
-                    .where(TeamCounter.group_name == TEAM_BATCH_COUNTER_KEY)
-                    .with_for_update()
-                )
-                .scalars()
-                .one()
-            )
-
-        counter.last_number += 1
-        team_number = f"{counter.prefix}{counter.last_number:03d}"
+            team_number = f"{counter.prefix}{counter.last_number:03d}"
+        else:
+            team_number = f"{inc_row[0]}{int(inc_row[1]):03d}"
 
         team = Team(
             team_number=team_number,
@@ -496,10 +529,10 @@ def submit_team(
             norm_mobile = normalize_mobile(member.mobile_number)
             norm_email = normalize_email(member.email)
 
-            # Synchronize registered contact & CGPA details to the master Student record
+            # Synchronize registered contact details to the master Student record (keep authoritative DB CGPA intact)
             db_student.mobile_number = norm_mobile
             db_student.email = norm_email
-            db_student.cgpa = member.cgpa
+            member_cgpa = resolved_cgpas[member.registration_number]
 
             db.add(
                 TeamMember(
@@ -512,7 +545,7 @@ def submit_team(
                     gender=db_student.gender,
                     mobile_number=norm_mobile,
                     email=norm_email,
-                    cgpa=member.cgpa,
+                    cgpa=member_cgpa,
                     section=member_section,
                     group_name=get_group_for_section(member_section),
                     github_url=member.github_url,
@@ -531,6 +564,7 @@ def submit_team(
         )
 
         db.commit()
+        cache_delete("admin:stats:v1")
     except HTTPException:
         db.rollback()
         raise
@@ -551,8 +585,36 @@ def submit_team(
             status_code=status.HTTP_409_CONFLICT,
             detail=detail,
         ) from exc
+    except OperationalError as exc:
+        db.rollback()
+        logger.warning("Database concurrency lock during team submission: %s", type(exc).__name__)
+        # Re-check whether a competing transaction already claimed one of the members
+        try:
+            taken = (
+                db.execute(
+                    select(TeamMember.registration_number).where(
+                        TeamMember.registration_number.in_(reg_numbers)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            if taken:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=f"{ALREADY_REGISTERED_MESSAGE} ({', '.join(sorted(set(taken)))})",
+                ) from exc
+        except HTTPException:
+            raise
+        except Exception:
+            pass
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The registration service is experiencing high concurrent load. Please retry in a moment.",
+        ) from exc
     except Exception as exc:
         db.rollback()
+        logger.exception("Unexpected error during team submission: %s", type(exc).__name__)
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="Failed to submit team registration. No changes were saved.",
@@ -644,6 +706,34 @@ def clear_team_registration(
                     if st.mobile_number and normalize_mobile(st.mobile_number) == normalize_mobile(tm.mobile_number):
                         st.mobile_number = None
 
+        # Release any faculty team allocation while preserving audit history snapshot
+        existing_alloc = (
+            db.execute(
+                select(FacultyTeamAllocation)
+                .where(FacultyTeamAllocation.team_id == team.id)
+                .with_for_update()
+            )
+            .scalars()
+            .first()
+        )
+        if existing_alloc is not None:
+            db.add(
+                AllocationHistory(
+                    team_id=None,
+                    team_number=team_number,
+                    previous_faculty_id=existing_alloc.faculty_id,
+                    new_faculty_id=None,
+                    action="UNALLOCATE",
+                    reason=f"Team {team_number} cleared by admin ({admin.username}).",
+                    changed_by=admin.username,
+                )
+            )
+            db.execute(
+                delete(FacultyTeamAllocation).where(
+                    FacultyTeamAllocation.team_id == team.id
+                )
+            )
+
         # Delete child rows in explicit FK dependency order without deleting students
         db.execute(delete(EmailLog).where(EmailLog.team_id == team.id))
         db.execute(delete(TermsAcceptance).where(TermsAcceptance.team_id == team.id))
@@ -667,6 +757,7 @@ def clear_team_registration(
             )
         )
         db.commit()
+        cache_delete("admin:stats:v1")
     except HTTPException:
         db.rollback()
         raise

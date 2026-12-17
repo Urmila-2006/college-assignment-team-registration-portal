@@ -13,8 +13,8 @@ export default function StepProgress({ current }) {
   const currentIdx = STEPS.findIndex((s) => s.key === current)
 
   return (
-    <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
-      <ol className="flex flex-wrap items-center justify-between gap-2">
+    <div className="mb-6 rounded-2xl border border-slate-200 bg-white p-3 sm:p-4 shadow-xs overflow-x-auto">
+      <ol className="flex min-w-max sm:min-w-0 flex-nowrap sm:flex-wrap items-center justify-between gap-3 sm:gap-2">
         {STEPS.map((step, idx) => {
           const isDone = idx < currentIdx
           const isCurrent = idx === currentIdx

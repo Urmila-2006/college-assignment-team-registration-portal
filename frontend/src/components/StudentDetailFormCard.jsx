@@ -7,7 +7,7 @@ import {
   EMAIL_REGEX,
   MOBILE_REGEX,
   REG_NO_REGEX,
-  isValidCgpa,
+  formatCgpaDisplay,
   isValidGithubUrl,
   isValidLinkedinUrl,
   normalizeEmail,
@@ -42,10 +42,6 @@ export default function StudentDetailFormCard({
       touched.mobile_number && member.mobile_number && !MOBILE_REGEX.test(cleanMobile)
         ? 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.'
         : '',
-    cgpa:
-      touched.cgpa && member.cgpa !== '' && member.cgpa !== null && !isValidCgpa(member.cgpa)
-        ? 'CGPA must be a valid score from 0.00 to 10.00 (up to 2 decimals).'
-        : '',
     github_url:
       touched.github_url && member.github_url && !isValidGithubUrl(member.github_url)
         ? 'Enter a valid HTTPS GitHub profile URL (e.g., https://github.com/username).'
@@ -63,7 +59,7 @@ export default function StudentDetailFormCard({
     inlineErrors.mobile_number ||
     errors.mobile_number ||
     ''
-  const displayCgpaError = inlineErrors.cgpa || errors.cgpa || ''
+  const displayCgpaError = errors.cgpa || ''
   const displayGithubError = inlineErrors.github_url || errors.github_url || ''
   const displayLinkedinError = inlineErrors.linkedin_url || errors.linkedin_url || ''
 
@@ -86,7 +82,14 @@ export default function StudentDetailFormCard({
   const otherMobilesKey = otherMobiles.join('|')
 
   const handleField = (field, value) => {
-    if (field === 'student_name' || field === 'gender' || field === 'section') {
+    if (
+      field === 'student_name' ||
+      field === 'gender' ||
+      field === 'section' ||
+      field === 'cgpa' ||
+      field === 'branch' ||
+      field === 'year'
+    ) {
       return
     }
     const patch = { [field]: value }
@@ -101,6 +104,10 @@ export default function StudentDetailFormCard({
       patch.student_name = ''
       patch.gender = ''
       patch.section = ''
+      patch.branch = ''
+      patch.year = ''
+      patch.cgpa = ''
+      patch.cgpa_display = ''
       patch.verified = false
       patch.verifyMessage = ''
       patch.verifyError = ''
@@ -120,6 +127,10 @@ export default function StudentDetailFormCard({
           student_name: '',
           gender: '',
           section: '',
+          branch: '',
+          year: '',
+          cgpa: '',
+          cgpa_display: '',
           verified: false,
           verifyMessage: '',
           verifyError:
@@ -136,6 +147,10 @@ export default function StudentDetailFormCard({
           student_name: '',
           gender: '',
           section: '',
+          branch: '',
+          year: '',
+          cgpa: '',
+          cgpa_display: '',
           verified: false,
           verifyMessage: '',
           verifyError: 'Duplicate registration numbers are not allowed within the same team.',
@@ -159,6 +174,10 @@ export default function StudentDetailFormCard({
             student_name: '',
             gender: '',
             section: '',
+            branch: '',
+            year: '',
+            cgpa: '',
+            cgpa_display: '',
             verified: false,
             verifyMessage: '',
             verifyError: res.message,
@@ -170,6 +189,14 @@ export default function StudentDetailFormCard({
             student_name: res.student_name || '',
             gender: res.preloaded_gender || '',
             section: res.preloaded_section || '',
+            branch: res.preloaded_branch || 'CSE',
+            year: res.preloaded_year || 'III Year',
+            cgpa:
+              res.preloaded_cgpa !== null && res.preloaded_cgpa !== undefined
+                ? String(res.preloaded_cgpa)
+                : '',
+            cgpa_display:
+              res.preloaded_cgpa_display || formatCgpaDisplay(res.preloaded_cgpa),
             verified: true,
             verifyMessage: res.message,
             verifyError: '',
@@ -177,6 +204,9 @@ export default function StudentDetailFormCard({
               student_name: true,
               gender: true,
               section: true,
+              branch: true,
+              year: true,
+              cgpa: true,
             },
           })
         }
@@ -186,6 +216,10 @@ export default function StudentDetailFormCard({
           student_name: '',
           gender: '',
           section: '',
+          branch: '',
+          year: '',
+          cgpa: '',
+          cgpa_display: '',
           verified: false,
           verifyMessage: '',
           verifyError: err.message || 'Unable to verify registration number.',
@@ -203,11 +237,24 @@ export default function StudentDetailFormCard({
     if (isLeader) return
     if (!regNo) {
       lastCompletedRegRef.current = ''
-      if (member.student_name || member.gender || member.section || member.verified || member.verifyError) {
+      if (
+        member.student_name ||
+        member.gender ||
+        member.section ||
+        member.cgpa ||
+        member.branch ||
+        member.year ||
+        member.verified ||
+        member.verifyError
+      ) {
         onChange(index, {
           student_name: '',
           gender: '',
           section: '',
+          branch: '',
+          year: '',
+          cgpa: '',
+          cgpa_display: '',
           verified: false,
           verifyMessage: '',
           verifyError: '',
@@ -228,6 +275,10 @@ export default function StudentDetailFormCard({
           student_name: '',
           gender: '',
           section: '',
+          branch: '',
+          year: '',
+          cgpa: '',
+          cgpa_display: '',
           verified: false,
           verifyMessage: '',
           verifyError:
@@ -243,6 +294,10 @@ export default function StudentDetailFormCard({
           student_name: '',
           gender: '',
           section: '',
+          branch: '',
+          year: '',
+          cgpa: '',
+          cgpa_display: '',
           verified: false,
           verifyMessage: '',
           verifyError:
@@ -367,9 +422,9 @@ export default function StudentDetailFormCard({
       </div>
 
       <div className="p-5 space-y-5">
-        {/* Identity Row: Registration Number -> Auto-filled Student Name, Gender & Section */}
+        {/* Identity Row: Registration Number -> Auto-filled Student Name & Gender */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-12">
-          <div className="md:col-span-3">
+          <div className="md:col-span-4">
             <label
               htmlFor={`reg-no-${index}`}
               className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
@@ -378,7 +433,11 @@ export default function StudentDetailFormCard({
             </label>
             <input
               id={`reg-no-${index}`}
+              name={`team-member-reg-${index}`}
               type="text"
+              autoComplete="off"
+              data-lpignore="true"
+              data-form-type="other"
               value={member.registration_number}
               readOnly={isLeader}
               disabled={isLeader}
@@ -404,7 +463,7 @@ export default function StudentDetailFormCard({
             )}
           </div>
 
-          <div className="md:col-span-4">
+          <div className="md:col-span-5">
             <label
               htmlFor={`student-name-${index}`}
               className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
@@ -452,8 +511,47 @@ export default function StudentDetailFormCard({
               <p className="mt-1 text-xs text-red-600">{errors.gender}</p>
             )}
           </div>
+        </div>
 
-          <div className="md:col-span-2">
+        {/* Auto-filled Academic Row: Branch, Year, Section & Read-Only CGPA */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:grid-cols-12">
+          <div className="md:col-span-3">
+            <label
+              htmlFor={`student-branch-${index}`}
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
+            >
+              Branch
+            </label>
+            <input
+              id={`student-branch-${index}`}
+              type="text"
+              value={member.branch || ''}
+              readOnly
+              disabled
+              placeholder="Branch"
+              className={inputClass('branch', true)}
+            />
+          </div>
+
+          <div className="md:col-span-3">
+            <label
+              htmlFor={`student-year-${index}`}
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
+            >
+              Year
+            </label>
+            <input
+              id={`student-year-${index}`}
+              type="text"
+              value={member.year || ''}
+              readOnly
+              disabled
+              placeholder="Year"
+              className={inputClass('year', true)}
+            />
+          </div>
+
+          <div className="md:col-span-3">
             <label
               htmlFor={`student-section-${index}`}
               className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
@@ -473,6 +571,37 @@ export default function StudentDetailFormCard({
               <p className="mt-1 text-xs text-red-600">{errors.section}</p>
             )}
           </div>
+
+          <div className="md:col-span-3">
+            <label
+              htmlFor={`cgpa-${index}`}
+              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
+            >
+              CGPA (Auto-filled)
+            </label>
+            <input
+              id={`cgpa-${index}`}
+              type="text"
+              value={
+                member.verified
+                  ? member.cgpa !== '' &&
+                    member.cgpa !== null &&
+                    member.cgpa !== undefined
+                    ? formatCgpaDisplay(member.cgpa)
+                    : 'Not Available'
+                  : ''
+              }
+              readOnly
+              disabled
+              placeholder="CGPA"
+              className={inputClass('cgpa', true)}
+            />
+            {displayCgpaError && (
+              <p role="alert" className="mt-1 text-xs text-red-600">
+                {displayCgpaError}
+              </p>
+            )}
+          </div>
         </div>
 
         {displayVerifyError && (
@@ -485,8 +614,8 @@ export default function StudentDetailFormCard({
           </div>
         )}
 
-        {/* Contact & Academic Row */}
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+        {/* Contact Row */}
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
           <div>
             <label
               htmlFor={`email-${index}`}
@@ -496,7 +625,9 @@ export default function StudentDetailFormCard({
             </label>
             <input
               id={`email-${index}`}
+              name={`team-member-email-${index}`}
               type="email"
+              autoComplete="off"
               value={member.email}
               onChange={(e) => handleField('email', e.target.value)}
               onBlur={() => {
@@ -524,7 +655,9 @@ export default function StudentDetailFormCard({
             </label>
             <input
               id={`mobile-${index}`}
+              name={`team-member-mobile-${index}`}
               type="tel"
+              autoComplete="off"
               maxLength={14}
               value={member.mobile_number}
               onChange={(e) =>
@@ -543,30 +676,6 @@ export default function StudentDetailFormCard({
               </p>
             )}
           </div>
-
-          <div>
-            <label
-              htmlFor={`cgpa-${index}`}
-              className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
-            >
-              CGPA (0.00 – 10.00) *
-            </label>
-            <input
-              id={`cgpa-${index}`}
-              type="number"
-              step="0.01"
-              min="0"
-              max="10"
-              value={member.cgpa}
-              onChange={(e) => handleField('cgpa', e.target.value)}
-              onBlur={() => setTouched((prev) => ({ ...prev, cgpa: true }))}
-              placeholder="8.50"
-              className={inputClass('cgpa')}
-            />
-            {displayCgpaError && (
-              <p role="alert" className="mt-1 text-xs text-red-600">{displayCgpaError}</p>
-            )}
-          </div>
         </div>
 
         {/* Profile Links */}
@@ -580,7 +689,9 @@ export default function StudentDetailFormCard({
             </label>
             <input
               id={`github-${index}`}
+              name={`team-member-github-${index}`}
               type="url"
+              autoComplete="off"
               value={member.github_url}
               onChange={(e) => handleField('github_url', e.target.value)}
               onBlur={() => setTouched((prev) => ({ ...prev, github_url: true }))}
@@ -601,7 +712,9 @@ export default function StudentDetailFormCard({
             </label>
             <input
               id={`linkedin-${index}`}
+              name={`team-member-linkedin-${index}`}
               type="url"
+              autoComplete="off"
               value={member.linkedin_url}
               onChange={(e) => handleField('linkedin_url', e.target.value)}
               onBlur={() => setTouched((prev) => ({ ...prev, linkedin_url: true }))}

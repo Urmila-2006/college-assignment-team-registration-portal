@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate, useParams } from 'react-router-dom'
 import { ArrowLeft, Crown, ExternalLink, Lock, Mail, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react'
 import { api } from '../../services/api'
+import { formatCgpaDisplay } from '../../services/validation'
 import { TeamDetailsSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
@@ -110,8 +111,14 @@ export default function AdminTeamDetailsPage() {
                 {[...new Set((team.members || []).map((m) => m.section))].join(', ')} • Submitted{' '}
                 {new Date(team.submitted_at).toLocaleString()}
               </p>
+              <p className="text-xs font-semibold text-[#00FFFF] mt-1">
+                Faculty Mentor:{' '}
+                {team.allocated_faculty_name
+                  ? `${team.allocated_faculty_name} (${team.allocated_faculty_code || ''})`
+                  : 'Unallocated — assign in Faculty Management'}
+              </p>
             </div>
-            <div className="rounded-2xl bg-white/10 border border-[#00FFFF]/25 px-4 py-3 text-right">
+            <div className="w-full sm:w-auto rounded-2xl bg-white/10 border border-[#00FFFF]/25 px-4 py-3 text-left sm:text-right">
               <p className="text-[11px] uppercase text-[#00FFFF] font-semibold">
                 Team Leader
               </p>
@@ -123,8 +130,47 @@ export default function AdminTeamDetailsPage() {
           </div>
         </div>
 
-        <div className="p-6 sm:p-8 space-y-6">
-          <div className="overflow-x-auto rounded-2xl border border-slate-200">
+        <div className="p-4 sm:p-8 space-y-6">
+          {/* Mobile Member Cards (< 768px) */}
+          <div className="md:hidden space-y-3">
+            {team.members.map((m) => (
+              <div
+                key={m.id}
+                className={`rounded-2xl border p-4 space-y-2 ${
+                  m.is_leader ? 'border-[#010D47]/30 bg-blue-50/40' : 'border-slate-200 bg-white'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 font-bold text-sm text-[#010D47] min-w-0">
+                    {m.is_leader && <Crown className="h-4 w-4 text-amber-500 shrink-0" />}
+                    <span className="truncate">#{m.member_order} {m.student_name}</span>
+                  </div>
+                  <span className="font-mono text-xs font-bold text-[#010D47] shrink-0">
+                    {m.registration_number}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs text-slate-600">
+                  <span>{m.gender}</span>
+                  <span className="font-semibold text-[#010D47]">Sec: {m.section}</span>
+                  <span className="font-semibold text-[#010D47]">CGPA: {m.cgpa_display || formatCgpaDisplay(m.cgpa)}</span>
+                </div>
+                <div className="text-xs text-slate-600 break-all space-y-0.5">
+                  <div>{m.mobile_number}</div>
+                  <div>{m.email}</div>
+                </div>
+                <div className="flex flex-wrap gap-4 text-xs pt-1">
+                  <a href={m.github_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline">
+                    GitHub <ExternalLink className="h-3 w-3" />
+                  </a>
+                  <a href={m.linkedin_url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-semibold text-blue-700 hover:underline">
+                    LinkedIn <ExternalLink className="h-3 w-3" />
+                  </a>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200">
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="bg-[#010D47] text-white">
                 <tr className="text-left text-xs font-bold uppercase tracking-wider">
@@ -159,7 +205,7 @@ export default function AdminTeamDetailsPage() {
                     <td className="px-4 py-3">{m.gender}</td>
                     <td className="px-4 py-3 font-semibold">{m.section}</td>
                     <td className="px-4 py-3 font-semibold">
-                      {m.cgpa.toFixed(2)}
+                      {m.cgpa_display || formatCgpaDisplay(m.cgpa)}
                     </td>
                     <td className="px-4 py-3 text-xs">{m.mobile_number}</td>
                     <td className="px-4 py-3 text-xs">{m.email}</td>

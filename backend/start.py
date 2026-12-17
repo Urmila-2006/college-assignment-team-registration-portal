@@ -75,11 +75,23 @@ def main() -> None:
     except ValueError as exc:
         raise RuntimeError(f"Invalid PORT value: {port_raw!r}") from exc
 
-    print(f"Starting Uvicorn on 0.0.0.0:{port}...", flush=True)
+    workers_raw = (os.getenv("WEB_CONCURRENCY") or os.getenv("UVICORN_WORKERS") or "1").strip()
+    try:
+        workers = max(1, min(4, int(workers_raw)))
+    except ValueError:
+        workers = 1
+
+    print(
+        f"Starting Uvicorn on 0.0.0.0:{port} (workers={workers})...",
+        flush=True,
+    )
     uvicorn.run(
         "app.main:app",
         host="0.0.0.0",
         port=port,
+        workers=workers,
+        backlog=2048,
+        timeout_keep_alive=15,
         proxy_headers=True,
         forwarded_allow_ips="*",
     )

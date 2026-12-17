@@ -2,10 +2,14 @@ from contextlib import asynccontextmanager
 import logging
 import os
 from pathlib import Path
+import time
+import uuid
 
+from anyio import to_thread
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Response
+from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session
 
@@ -14,8 +18,13 @@ load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 load_dotenv()
 
 from app.config import get_settings
-from app.database import SessionLocal, get_db, verify_database_connection
-from app.routers import admin, auth, students, teams
+from app.database import (
+    SessionLocal,
+    dispose_engine,
+    get_db,
+    verify_database_connection,
+)
+from app.routers import admin, auth, faculty, students, teams
 from app.schemas import PortalAvailabilityResponse
 from app.seed import ensure_seed_data
 from app.services.email_service import validate_smtp_config
@@ -63,7 +72,16 @@ async def lifespan(_app: FastAPI):
                     ensure_seed_data(db)
             except Exception as exc:
                 logger.error("Startup seed failed: %s", type(exc).__name__)
+    # Expand AnyIO worker thread pool for sync SQLAlchemy DB handlers under 450-user bursts
+    try:
+        limiter = to_thread.current_default_thread_limiter()
+        limiter.total_tokens = max(40, int(settings.ANYIO_THREAD_TOKENS))
+    except Exception:
+        pass
+
     yield
+
+    dispose_engine()
 
 
 app = FastAPI(
@@ -91,6 +109,8 @@ class ProductionCORSMiddleware(CORSMiddleware):
         return response
 
 
+app.add_middleware(GZipMiddleware, minimum_size=512)
+
 app.add_middleware(
     ProductionCORSMiddleware,
     allow_origins=settings.cors_origins_list,
@@ -98,13 +118,88 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=[
+        "Content-Disposition",
+        "X-Request-ID",
+        "X-Process-Time-Ms",
+        "X-RateLimit-Limit",
+        "X-RateLimit-Remaining",
+        "X-RateLimit-Reset",
+        "Retry-After",
+    ],
 )
+
+
+@app.middleware("http")
+async def request_context_middleware(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    start = time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as exc:
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        logger.error(
+            "Unhandled error [%s] %s %s after %.1fms: %s",
+            request_id,
+            request.method,
+            request.url.path,
+            elapsed_ms,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=500,
+            content={
+                "detail": "An unexpected server error occurred. Please try again.",
+                "request_id": request_id,
+            },
+            headers={
+                "X-Request-ID": request_id,
+                "X-Process-Time-Ms": f"{elapsed_ms:.1f}",
+            },
+        )
+    elapsed_ms = (time.perf_counter() - start) * 1000
+    rl_headers = getattr(request.state, "rate_limit_headers", None)
+    if isinstance(rl_headers, dict):
+        for h_name, h_val in rl_headers.items():
+            response.headers.setdefault(h_name, h_val)
+    response.headers["X-Request-ID"] = request_id
+    response.headers["X-Process-Time-Ms"] = f"{elapsed_ms:.1f}"
+    if response.status_code >= 500:
+        logger.warning(
+            "HTTP %s [%s] %s %s (%.1fms)",
+            response.status_code,
+            request_id,
+            request.method,
+            request.url.path,
+            elapsed_ms,
+        )
+    return response
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(request: Request, exc: Exception):
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    logger.error(
+        "Unhandled exception [%s] %s %s: %s",
+        request_id,
+        request.method,
+        request.url.path,
+        type(exc).__name__,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={
+            "detail": "An unexpected server error occurred. Please try again.",
+            "request_id": request_id,
+        },
+        headers={"X-Request-ID": request_id},
+    )
 
 app.include_router(auth.router)
 app.include_router(students.router)
 app.include_router(teams.router)
 app.include_router(admin.router)
+app.include_router(faculty.router)
 
 
 @app.get("/")

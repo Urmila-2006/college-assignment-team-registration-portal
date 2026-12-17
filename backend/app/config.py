@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     ENABLE_API_DOCS: bool = True
     PORT: int = 8000
     AUTO_SEED_ON_STARTUP: bool = True
+    STUDENT_DATA_DIR: str = str(BACKEND_DIR / "data")
     COOKIE_SECURE: bool = False
     COOKIE_SAMESITE: str = ""
     CLIENT_URL: str = ""
@@ -56,15 +57,35 @@ class Settings(BaseSettings):
     DEFAULT_ADMIN_FULL_NAME: str = "Portal Administrator"
     DEFAULT_ADMIN_PASSWORD: str = "Admin@Portal2026"
 
-    # Database Connection Pooling
-    DB_POOL_SIZE: int = 15
-    DB_MAX_OVERFLOW: int = 25
-    DB_POOL_TIMEOUT: int = 30
+    # Database Connection Pooling & Timeouts (safe within PostgreSQL max_connections=100)
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 15
+    DB_POOL_TIMEOUT: int = 15
     DB_POOL_RECYCLE: int = 1800
+    DB_CONNECT_TIMEOUT_SECONDS: int = 10
+    DB_STATEMENT_TIMEOUT_MS: int = 15000
 
-    # Rate Limiting (uses Redis when REDIS_URL is set, otherwise PostgreSQL shared buckets)
+    # Concurrency & Runtime Workers
+    WEB_CONCURRENCY: int = 1
+    ANYIO_THREAD_TOKENS: int = 100
+
+    # Caching (Redis when REDIS_URL is set, otherwise bounded in-process TTL cache)
+    CACHE_ENABLED: bool = True
+    CACHE_PORTAL_STATUS_TTL_SECONDS: int = 15
+    CACHE_ADMIN_STATS_TTL_SECONDS: int = 10
+
+    # Rate Limiting (uses Redis when REDIS_URL is set; memory/PostgreSQL fallback)
     REDIS_URL: str = ""
     RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_BACKEND: str = "auto"  # auto | redis | postgres | memory
+    RATE_LIMIT_STUDENT_LOGIN_PER_MIN: int = 10
+    RATE_LIMIT_STUDENT_LOGIN_IP_PER_MIN: int = 600
+    RATE_LIMIT_ADMIN_LOGIN_PER_MIN: int = 5
+    RATE_LIMIT_SUBMIT_TEAM_PER_MIN: int = 5
+    RATE_LIMIT_LOOKUP_PER_MIN: int = 60
+    RATE_LIMIT_GENERAL_USER_PER_MIN: int = 120
+    RATE_LIMIT_ADMIN_REPORTS_PER_MIN: int = 5
+    RATE_LIMIT_ADMIN_SERVER_PER_MIN: int = 10
 
     # College SMTP Configuration (read from environment variables; never hardcode credentials)
     SMTP_HOST: str = ""
@@ -132,14 +153,17 @@ class Settings(BaseSettings):
         parsed = make_url(self._raw_database_url())
         query_params = {k.lower(): str(v).lower() for k, v in parsed.query.items()}
         sslmode = query_params.get("sslmode", "")
+        connect_args: dict = {}
+        if str(parsed.drivername).lower().startswith("postgresql"):
+            connect_args["timeout"] = max(2, int(self.DB_CONNECT_TIMEOUT_SECONDS))
         if sslmode in ("verify-ca", "verify-full"):
-            return {"ssl_context": ssl.create_default_context()}
-        if sslmode == "require":
+            connect_args["ssl_context"] = ssl.create_default_context()
+        elif sslmode == "require":
             ctx = ssl.create_default_context()
             ctx.check_hostname = False
             ctx.verify_mode = ssl.CERT_NONE
-            return {"ssl_context": ctx}
-        return {}
+            connect_args["ssl_context"] = ctx
+        return connect_args
 
     @property
     def safe_database_target(self) -> str:
@@ -158,6 +182,16 @@ class Settings(BaseSettings):
         return self.ENVIRONMENT.strip().lower() == "production" or bool(
             os.getenv("RAILWAY_ENVIRONMENT") or os.getenv("RAILWAY_PROJECT_ID")
         )
+
+    @property
+    def student_data_dir_path(self) -> Path:
+        raw = (self.STUDENT_DATA_DIR or "").strip()
+        if not raw:
+            return BACKEND_DIR / "data"
+        p = Path(raw)
+        if not p.is_absolute():
+            p = BACKEND_DIR / p
+        return p
 
     @property
     def resolved_cookie_secure(self) -> bool:

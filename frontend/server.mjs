@@ -34,6 +34,10 @@ function sendFile(res, filePath, method = 'GET', statusCode = 200) {
 
   res.writeHead(statusCode, {
     'Content-Type': contentType,
+    Vary: 'Accept-Encoding',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'SAMEORIGIN',
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
     'Cache-Control': isHtml
       ? 'no-cache, no-store, must-revalidate'
       : isHashedAsset

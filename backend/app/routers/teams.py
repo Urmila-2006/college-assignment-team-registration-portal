@@ -3,6 +3,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
+from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_student
 from app.models import Student
@@ -25,13 +26,23 @@ from app.services.team_service import (
 )
 
 logger = logging.getLogger(__name__)
+settings = get_settings()
 router = APIRouter(prefix="/api/teams", tags=["Teams"])
 
 
 @router.post(
     "/verify-member",
     response_model=VerifyMemberResponse,
-    dependencies=[Depends(rate_limit("verify_member", 30, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "student_lookup",
+                settings.RATE_LIMIT_LOOKUP_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def verify_member(
     payload: VerifyMemberRequest,
@@ -49,7 +60,16 @@ def verify_member(
 @router.post(
     "/check-contact",
     response_model=CheckContactResponse,
-    dependencies=[Depends(rate_limit("check_contact", 60, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "student_lookup",
+                settings.RATE_LIMIT_LOOKUP_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def check_contact(
     payload: CheckContactRequest,
@@ -63,7 +83,16 @@ def check_contact(
     "/submit",
     response_model=TeamResponse,
     status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(rate_limit("submit_team", 6, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "submit_team",
+                settings.RATE_LIMIT_SUBMIT_TEAM_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def submit_team_registration(
     payload: TeamSubmitRequest,
@@ -80,15 +109,28 @@ def submit_team_registration(
     team = submit_team(db, student, payload, client_ip=client_ip)
     try:
         # Prepare PENDING email logs; only authorized admins trigger SMTP sending.
-        ensure_team_email_logs(db, team)
+        created_logs = ensure_team_email_logs(db, team)
+        if created_logs:
+            team.email_logs = created_logs
     except Exception:
         logger.exception("Failed while initializing email logs for team %s", team.id)
-    db.expire_all()
-    refreshed = get_student_team(db, student.id) or team
-    return serialize_team(refreshed)
+    return serialize_team(team)
 
 
-@router.get("/my-team", response_model=TeamResponse)
+@router.get(
+    "/my-team",
+    response_model=TeamResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
 def get_my_team(
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),

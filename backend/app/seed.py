@@ -1,5 +1,6 @@
 from sqlalchemy.orm import Session
 
+from app.cache import cache_clear
 from app.config import get_settings
 from app.database import SessionLocal
 from app.models import Admin, PortalServerConfig, TeamCounter
@@ -43,6 +44,8 @@ def ensure_seed_data(db: Session) -> None:
         )
 
     portal_cfg = db.query(PortalServerConfig).filter(PortalServerConfig.id == 1).first()
+    if portal_cfg is None:
+        cache_clear()
     if portal_cfg is None:
         db.add(
             PortalServerConfig(

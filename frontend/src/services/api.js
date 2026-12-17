@@ -8,6 +8,7 @@ const TOKEN_KEYS = {
   admin: 'portal_admin_token',
 }
 const ACTIVE_ROLE_KEY = 'portal_active_role'
+const inflightGetRequests = new Map()
 
 export class ApiError extends Error {
   constructor(message, status, data = null) {
@@ -134,85 +135,134 @@ async function fetchWithTimeout(url, fetchOptions, timeoutMs = API_REQUEST_TIMEO
 }
 
 async function request(path, options = {}) {
+  const method = (options.method || 'GET').toUpperCase()
   const url = buildApiUrl(path)
-  const isFormData = options.body instanceof FormData
   const expectedRole = options.authRole || resolveExpectedRoleForPath(path)
   const token = isPublicAuthPath(path) ? null : getAuthToken(expectedRole)
-  const { timeoutMs, authRole: _authRole, ...fetchOverrides } = options
 
-  const headers = {
-    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
-    ...(token ? { Authorization: `Bearer ${token}` } : {}),
-    ...(options.headers || {}),
+  // Deduplicate identical concurrent GET requests so rapid renders/effects share one network call.
+  const dedupeKey = method === 'GET' ? `${url}::${token || ''}` : null
+  if (dedupeKey && inflightGetRequests.has(dedupeKey)) {
+    return inflightGetRequests.get(dedupeKey)
   }
 
-  const res = await fetchWithTimeout(
-    url,
-    {
-      credentials: 'include',
-      ...fetchOverrides,
-      headers,
-    },
-    timeoutMs || API_REQUEST_TIMEOUT_MS
-  )
+  const execute = async () => {
+    const isFormData = options.body instanceof FormData
+    const { timeoutMs, authRole: _authRole, retries: _retries, ...fetchOverrides } = options
 
-  if (!res.ok) {
-    if (res.status === 401) {
-      handleUnauthorizedResponse(path)
-    }
-    let message = ''
-    let data = null
-    try {
-      data = await res.json()
-      if (typeof data?.detail === 'string') {
-        message = data.detail
-      } else if (Array.isArray(data?.detail)) {
-        message = data.detail
-          .map((item) => {
-            const loc = Array.isArray(item.loc)
-              ? item.loc.filter((x) => x !== 'body').join('.')
-              : ''
-            return loc ? `${loc}: ${item.msg}` : item.msg
-          })
-          .join(' | ')
-      } else if (typeof data?.message === 'string' && data.message.trim()) {
-        message = data.message.trim()
-      }
-    } catch {
-      // non-JSON response body
+    const headers = {
+      ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...(options.headers || {}),
     }
 
-    if (
-      res.status === 502 ||
-      res.status === 503 ||
-      res.status === 504 ||
-      (res.status === 404 && /application not found/i.test(message))
-    ) {
-      message =
-        data?.detail ||
-        'Backend server is currently unavailable or offline. Please check that the Railway backend service is running and try again.'
-      if (
-        res.status === 503 &&
-        typeof data?.detail === 'string' &&
-        data.detail.includes('Student Portal is currently unavailable') &&
-        typeof window !== 'undefined'
-      ) {
-        window.dispatchEvent(
-          new CustomEvent('portal:maintenance', { detail: data.detail })
+    const maxAttempts = method === 'GET' ? (options.retries ?? 1) + 1 : 1
+    let res
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      try {
+        res = await fetchWithTimeout(
+          url,
+          {
+            credentials: 'include',
+            ...fetchOverrides,
+            headers,
+          },
+          timeoutMs || API_REQUEST_TIMEOUT_MS
         )
+      } catch (err) {
+        const retryable = attempt < maxAttempts && (err?.status === 0 || err?.status === 408)
+        if (retryable) {
+          await new Promise((resolve) => setTimeout(resolve, 300 * attempt))
+          continue
+        }
+        throw err
       }
-    } else if (!message) {
-      message = `Request failed (${res.status}). Please try again.`
+
+      if (
+        attempt < maxAttempts &&
+        (res.status === 502 || res.status === 504)
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 300 * attempt))
+        continue
+      }
+      break
     }
 
-    throw new ApiError(message, res.status, data)
+    if (!res.ok) {
+      if (res.status === 401) {
+        handleUnauthorizedResponse(path)
+      }
+      let message = ''
+      let data = null
+      try {
+        data = await res.json()
+        if (typeof data?.detail === 'string') {
+          message = data.detail
+        } else if (Array.isArray(data?.detail)) {
+          message = data.detail
+            .map((item) => {
+              const loc = Array.isArray(item.loc)
+                ? item.loc.filter((x) => x !== 'body').join('.')
+                : ''
+              return loc ? `${loc}: ${item.msg}` : item.msg
+            })
+            .join(' | ')
+        } else if (typeof data?.message === 'string' && data.message.trim()) {
+          message = data.message.trim()
+        }
+      } catch {
+        // non-JSON response body
+      }
+
+      if (res.status === 429) {
+        const retryAfter = res.headers.get('Retry-After')
+        message =
+          message ||
+          (retryAfter
+            ? `Too many requests. Please wait ${retryAfter} seconds and try again.`
+            : 'Too many requests. Please wait a moment and try again.')
+      } else if (
+        res.status === 502 ||
+        res.status === 503 ||
+        res.status === 504 ||
+        (res.status === 404 && /application not found/i.test(message))
+      ) {
+        message =
+          data?.detail ||
+          'Backend server is currently unavailable or offline. Please check that the Railway backend service is running and try again.'
+        if (
+          res.status === 503 &&
+          typeof data?.detail === 'string' &&
+          data.detail.includes('Student Portal is currently unavailable') &&
+          typeof window !== 'undefined'
+        ) {
+          window.dispatchEvent(
+            new CustomEvent('portal:maintenance', { detail: data.detail })
+          )
+        }
+      } else if (!message) {
+        message = `Request failed (${res.status}). Please try again.`
+      }
+
+      throw new ApiError(message, res.status, data)
+    }
+
+    const contentType = res.headers.get('content-type') || ''
+    if (contentType.includes('application/json')) {
+      return res.json()
+    }
+    return res
   }
 
-  const contentType = res.headers.get('content-type') || ''
-  if (contentType.includes('application/json')) {
-    return res.json()
+  if (!dedupeKey) {
+    return execute()
   }
-  return res
+
+  const promise = execute().finally(() => {
+    inflightGetRequests.delete(dedupeKey)
+  })
+  inflightGetRequests.set(dedupeKey, promise)
+  return promise
 }
 
 async function downloadFile(path, fallbackFilename) {
@@ -320,15 +370,36 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  uploadStudentsFile: (file) => {
+  uploadStudentsFile: (file, { dry_run = false, replace_missing = false } = {}) => {
     const formData = new FormData()
     formData.append('file', file)
-    return request('/api/admin/students/upload', {
+    const params = new URLSearchParams()
+    if (dry_run) params.set('dry_run', 'true')
+    if (replace_missing) params.set('replace_missing', 'true')
+    const qs = params.toString()
+    return request(`/api/admin/students/upload${qs ? `?${qs}` : ''}`, {
       method: 'POST',
       body: formData,
       timeoutMs: 120000,
     })
   },
+  getStudentDataManagement: () => request('/api/admin/students/data-management'),
+  previewLatestStudentExcel: ({ replace_missing = false } = {}) =>
+    request(
+      `/api/admin/students/data-dir/preview${replace_missing ? '?replace_missing=true' : ''}`,
+      {
+        method: 'POST',
+        timeoutMs: 120000,
+      }
+    ),
+  importLatestStudentExcel: ({ replace_missing = false } = {}) =>
+    request(
+      `/api/admin/students/data-dir/import${replace_missing ? '?replace_missing=true' : ''}`,
+      {
+        method: 'POST',
+        timeoutMs: 120000,
+      }
+    ),
   downloadStudentsTemplate: () =>
     downloadFile('/api/admin/students/template', 'students_upload_template.xlsx'),
   getAdminTeams: ({ team_size = '', section = '', search = '', page = null, page_size = 20 } = {}) => {
@@ -396,4 +467,133 @@ export const api = {
       method: 'POST',
       timeoutMs: 30000,
     }),
+
+  // Faculty Management & Team Allocation
+  getFacultyOverview: () => request('/api/admin/faculty/overview'),
+  getFaculties: ({
+    search = '',
+    status = '',
+    has_teams = '',
+    sort_by = 'serial',
+    sort_dir = 'asc',
+    page = null,
+    page_size = 25,
+  } = {}) => {
+    const params = new URLSearchParams()
+    if (search) params.set('search', search)
+    if (status) params.set('status', status)
+    if (has_teams) params.set('has_teams', has_teams)
+    if (sort_by) params.set('sort_by', sort_by)
+    if (sort_dir) params.set('sort_dir', sort_dir)
+    if (page !== null && page !== undefined) {
+      params.set('page', String(page))
+      params.set('page_size', String(page_size))
+    }
+    const qs = params.toString()
+    return request(`/api/admin/faculty${qs ? `?${qs}` : ''}`)
+  },
+  getFacultyDetails: (facultyId, teamSize = null) => {
+    const qs = teamSize ? `?team_size=${teamSize}` : ''
+    return request(`/api/admin/faculty/${facultyId}${qs}`)
+  },
+  createFaculty: (payload) =>
+    request('/api/admin/faculty', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  updateFaculty: (facultyId, payload) =>
+    request(`/api/admin/faculty/${facultyId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  updateFacultyTeamCounts: (facultyId, payload) =>
+    request(`/api/admin/faculty/${facultyId}/team-counts`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  resetFacultyTeamCounts: () =>
+    request('/api/admin/faculty/reset-counts', {
+      method: 'POST',
+    }),
+  deactivateFaculty: (facultyId, { safe_deactivate = true } = {}) =>
+    request(
+      `/api/admin/faculty/${facultyId}${safe_deactivate ? '?safe_deactivate=true' : ''}`,
+      {
+        method: 'DELETE',
+      }
+    ),
+  importFacultyExcel: (file) => {
+    const formData = new FormData()
+    formData.append('file', file)
+    return request('/api/admin/faculty/import-excel', {
+      method: 'POST',
+      body: formData,
+      timeoutMs: 120000,
+    })
+  },
+  getTeamAllocations: ({
+    allocation_status = '',
+    faculty_id = '',
+    team_size = '',
+    search = '',
+    page = 1,
+    page_size = 20,
+  } = {}) => {
+    const params = new URLSearchParams()
+    if (allocation_status) params.set('allocation_status', allocation_status)
+    if (faculty_id) params.set('faculty_id', String(faculty_id))
+    if (team_size) params.set('team_size', String(team_size))
+    if (search) params.set('search', search)
+    params.set('page', String(page))
+    params.set('page_size', String(page_size))
+    return request(`/api/admin/faculty/allocations?${params.toString()}`)
+  },
+  assignTeamToFaculty: (payload) =>
+    request('/api/admin/faculty/allocations', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  reassignTeamToFaculty: (teamId, payload) =>
+    request(`/api/admin/faculty/allocations/${teamId}/reassign`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  unallocateTeamFromFaculty: (teamId, reason = '') => {
+    const qs = reason ? `?reason=${encodeURIComponent(reason)}` : ''
+    return request(`/api/admin/faculty/allocations/${teamId}${qs}`, {
+      method: 'DELETE',
+    })
+  },
+  getFacultyHistory: ({ team_id = '', limit = 100 } = {}) => {
+    const params = new URLSearchParams()
+    if (team_id) params.set('team_id', String(team_id))
+    params.set('limit', String(limit))
+    return request(`/api/admin/faculty/history?${params.toString()}`)
+  },
+  downloadFacultyReport: (
+    reportKey,
+    format = 'xlsx',
+    {
+      search = '',
+      status = '',
+      has_teams = '',
+      sort_by = 'serial',
+      sort_dir = 'asc',
+      faculty_id = '',
+    } = {}
+  ) => {
+    const params = new URLSearchParams()
+    params.set('format', format)
+    if (search) params.set('search', search)
+    if (status) params.set('status', status)
+    if (has_teams) params.set('has_teams', has_teams)
+    if (sort_by) params.set('sort_by', sort_by)
+    if (sort_dir) params.set('sort_dir', sort_dir)
+    if (faculty_id) params.set('faculty_id', String(faculty_id))
+    const ext = format === 'pdf' ? 'pdf' : 'xlsx'
+    return downloadFile(
+      `/api/admin/faculty/reports/${reportKey}?${params.toString()}`,
+      `${reportKey}.${ext}`
+    )
+  },
 }

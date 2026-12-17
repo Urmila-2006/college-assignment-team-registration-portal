@@ -43,11 +43,13 @@ def isolated_env(monkeypatch):
         bind=engine, autocommit=False, autoflush=False, expire_on_commit=False
     )
 
+    rate_limit_mod.clear_memory_rate_limits()
     monkeypatch.setattr(
         rate_limit_mod,
         "_consume_postgres",
         lambda key, max_requests, window_seconds: (True, max_requests, window_seconds),
     )
+    monkeypatch.setattr(rate_limit_mod.settings, "RATE_LIMIT_ENABLED", False)
 
     with TestingSessionLocal() as db:
         ensure_seed_data(db)
@@ -1200,6 +1202,175 @@ def test_phase7_regex_validation_and_excel_upload_checks(isolated_env):
     assert up_data["imported_count"] == 1
     assert up_data["invalid_count"] == 5
     assert len(up_data["errors"]) == 5
+
+
+def test_phase8_rate_limit_caching_and_concurrent_registration(isolated_env, monkeypatch, tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from sqlalchemy import event
+    from app.cache import cache_clear
+    from app.rate_limit import clear_memory_rate_limits
+
+    client, _mem_session = isolated_env
+    clear_memory_rate_limits()
+    cache_clear()
+
+    # Use in-memory rate-limit buckets for this test instead of the mocked Postgres no-op
+    monkeypatch.setattr(rate_limit_mod.settings, "RATE_LIMIT_BACKEND", "memory")
+    monkeypatch.setattr(rate_limit_mod.settings, "RATE_LIMIT_ENABLED", True)
+
+    # 1. Per-account student login rate limit triggers 429 + Retry-After after 10 attempts,
+    #    while another student from the same IP is NOT blocked (campus NAT compatibility)
+    for _ in range(10):
+        resp = client.post(
+            "/api/auth/student/login",
+            json={"registration_number": "24091A0501", "password": "01-01-2000"},
+        )
+        assert resp.status_code == 401
+        assert "X-RateLimit-Limit" in resp.headers
+        assert "X-Request-ID" in resp.headers
+
+    blocked = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A0501", "password": "15-08-2006"},
+    )
+    assert blocked.status_code == 429
+    assert int(blocked.headers["Retry-After"]) >= 1
+
+    # Another legitimate student on the same IP still succeeds!
+    other_student = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A0502", "password": "22-03-2006"},
+    )
+    assert other_student.status_code == 200
+    token2 = other_student.json()["access_token"]
+
+    # 2. Admin login IP rate limit triggers after 5 attempts, report download after 5
+    clear_memory_rate_limits()
+    admin_token = _admin_login(client)
+    for _ in range(5):
+        r_rep = client.get(
+            "/api/admin/reports/Not_Registered_Students.xlsx",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert r_rep.status_code == 200
+    r_rep_429 = client.get(
+        "/api/admin/reports/Not_Registered_Students.xlsx",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert r_rep_429.status_code == 429
+    assert "Retry-After" in r_rep_429.headers
+
+    # 3. Concurrent team registration race test on multi-connection WAL engine:
+    #    2 leaders concurrently attempt to claim same member 24091A0504
+    clear_memory_rate_limits()
+    wal_db = tmp_path / "race_test.sqlite3"
+    wal_engine = create_engine(
+        f"sqlite:///{wal_db.as_posix()}",
+        connect_args={"check_same_thread": False, "timeout": 15},
+        future=True,
+    )
+
+    @event.listens_for(wal_engine, "connect")
+    def _wal_pragma(conn, _rec):
+        cur = conn.cursor()
+        cur.execute("PRAGMA journal_mode=WAL")
+        cur.execute("PRAGMA busy_timeout=15000")
+        cur.close()
+
+    Base.metadata.create_all(bind=wal_engine)
+    WalSession = sessionmaker(bind=wal_engine, autocommit=False, autoflush=False, expire_on_commit=False)
+    with WalSession() as db:
+        ensure_seed_data(db)
+        db.add_all([
+            Student(
+                registration_number="24091A0502",
+                name="Member Two",
+                date_of_birth=date(2006, 3, 22),
+                password_hash=hash_secret("22-03-2006"),
+                gender="Female",
+                section="A2",
+                group_name="A",
+            ),
+            Student(
+                registration_number="24091A0503",
+                name="Leader Two",
+                date_of_birth=date(2006, 5, 10),
+                password_hash=hash_secret("10-05-2006"),
+                gender="Female",
+                section="A4",
+                group_name="B",
+            ),
+            Student(
+                registration_number="24091A0504",
+                name="Member Four",
+                date_of_birth=date(2006, 7, 19),
+                password_hash=hash_secret("19-07-2006"),
+                gender="Male",
+                section="A5",
+                group_name="B",
+            ),
+        ])
+        db.commit()
+
+    def override_wal_db():
+        db = WalSession()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_wal_db
+    with TestClient(app) as wal_client:
+        token2 = _student_login(wal_client, "24091A0502", "22-03-2006")
+        token3 = _student_login(wal_client, "24091A0503", "10-05-2006")
+
+        def submit_attempt(tok: str, leader_reg: str, leader_name: str, leader_gender: str, sec: str, email_a: str, mob_a: str, slug_a: str, partner_reg: str, partner_name: str, partner_gender: str, email_b: str, mob_b: str, slug_b: str):
+            return wal_client.post(
+                "/api/teams/submit",
+                headers={"Authorization": f"Bearer {tok}"},
+                json={
+                    "team_size": 2,
+                    "terms_accepted": True,
+                    "terms_version": TERMS_VERSION,
+                    "confirmation_text": build_terms_confirmation_text(2),
+                    "members": [
+                        _member_payload(leader_reg, leader_name, leader_gender, sec, email_a, mob_a, slug_a),
+                        _member_payload(partner_reg, partner_name, partner_gender, "A5", email_b, mob_b, slug_b),
+                    ],
+                },
+            )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f1 = pool.submit(
+                submit_attempt,
+                token2, "24091A0502", "Member Two", "Female", "A2", "c1@college.edu", "9100000001", "cone",
+                "24091A0504", "Member Four", "Male", "c2@college.edu", "9100000002", "ctwo",
+            )
+            f2 = pool.submit(
+                submit_attempt,
+                token3, "24091A0503", "Leader Two", "Female", "A4", "c3@college.edu", "9100000003", "cthree",
+                "24091A0504", "Member Four", "Male", "c4@college.edu", "9100000004", "cfour",
+            )
+            r1 = f1.result()
+            r2 = f2.result()
+
+        statuses = sorted([r1.status_code, r2.status_code])
+        assert statuses == [201, 409], (r1.status_code, r1.text, r2.status_code, r2.text)
+
+        with WalSession() as db:
+            assert db.query(Team).count() == 1
+            assert db.query(TeamMember).count() == 2
+
+        # 4. Cache invalidation: Admin stats reflect the newly created team immediately
+        adm_wal = _admin_login(wal_client)
+        stats = wal_client.get(
+            "/api/admin/stats",
+            headers={"Authorization": f"Bearer {adm_wal}"},
+        ).json()
+        assert stats["total_teams"] == 1
+        assert stats["total_registered_students"] == 2
+    wal_engine.dispose()
+
 
 
 

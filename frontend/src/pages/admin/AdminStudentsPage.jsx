@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Plus, Search, UserPlus } from 'lucide-react'
 import { api } from '../../services/api'
 import {
@@ -7,6 +7,7 @@ import {
   MOBILE_REGEX,
   REG_NO_REGEX,
   SECTION_REGEX,
+  formatCgpaDisplay,
   isValidCgpa,
   isValidStudentName,
   normalizeEmail,
@@ -31,6 +32,8 @@ export default function AdminStudentsPage() {
   const [page, setPage] = useState(1)
   const [totalPages, setTotalPages] = useState(1)
   const [totalCount, setTotalCount] = useState(0)
+
+  const lastFetchedAtRef = useRef(0)
 
   const PAGE_SIZE = 25
 
@@ -86,12 +89,17 @@ export default function AdminStudentsPage() {
   }, [debouncedSearch, sectionFilter, statusFilter, page])
 
   useEffect(() => {
+    lastFetchedAtRef.current = Date.now()
     fetchStudents()
   }, [fetchStudents])
 
   useEffect(() => {
     const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible') {
+      if (
+        document.visibilityState === 'visible' &&
+        Date.now() - lastFetchedAtRef.current > 15000
+      ) {
+        lastFetchedAtRef.current = Date.now()
         fetchStudents()
       }
     }
@@ -138,7 +146,7 @@ export default function AdminStudentsPage() {
       fieldErrs.email = 'Enter a valid email address.'
     }
     if (formState.cgpa !== '' && !isValidCgpa(formState.cgpa)) {
-      fieldErrs.cgpa = 'CGPA must be between 0.00 and 10.00 (up to 2 decimals).'
+      fieldErrs.cgpa = 'CGPA must be between 0.00 and 10.00 (up to 4 decimals).'
     }
 
     setAddFieldErrors(fieldErrs)
@@ -383,7 +391,7 @@ export default function AdminStudentsPage() {
               </label>
               <input
                 type="number"
-                step="0.01"
+                step="0.0001"
                 min="0"
                 max="10"
                 value={formState.cgpa}
@@ -391,7 +399,7 @@ export default function AdminStudentsPage() {
                   setAddFieldErrors((prev) => ({ ...prev, cgpa: '' }))
                   setFormState({ ...formState, cgpa: e.target.value })
                 }}
-                placeholder="8.50"
+                placeholder="8.5000"
                 className={`w-full rounded-lg border px-3 py-2 text-sm ${addFieldErrors.cgpa ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`}
               />
               {addFieldErrors.cgpa && (
@@ -458,79 +466,142 @@ export default function AdminStudentsPage() {
       {error && <AlertBanner type="error">{error}</AlertBanner>}
 
       {loading ? (
-        <TableSkeleton rows={8} cols={8} />
+        <TableSkeleton rows={8} cols={9} />
       ) : (
-        <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <table className="min-w-full divide-y divide-slate-200 text-sm">
-            <thead className="bg-[#010D47] text-white">
-              <tr className="text-left text-xs font-bold uppercase tracking-wider">
-                <th className="px-3 py-3">S.No</th>
-                <th className="px-3 py-3">Reg. No (HTNO)</th>
-                <th className="px-3 py-3">Student Name</th>
-                <th className="px-3 py-3">Gender</th>
-                <th className="px-3 py-3">Section</th>
-                <th className="px-3 py-3">Email Address</th>
-                <th className="px-3 py-3">Mobile Number</th>
-                <th className="px-3 py-3">Registration Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-200">
-              {students.length === 0 ? (
-                <tr>
-                  <td
-                    colSpan={8}
-                    className="px-4 py-8 text-center text-sm text-slate-500"
-                  >
-                    No students match your current search or filter.
-                  </td>
+        <>
+          {/* Mobile Student Cards (< 768px) */}
+          <div className="md:hidden space-y-3">
+            {students.length === 0 ? (
+              <div className="portal-card p-6 text-center text-sm text-slate-500">
+                No students match your current search or filter.
+              </div>
+            ) : (
+              students.map((s, idx) => (
+                <div
+                  key={s.id}
+                  className="portal-card p-4 space-y-2.5"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-slate-400">
+                        #{(page - 1) * PAGE_SIZE + idx + 1} •{' '}
+                        <span className="font-mono text-[#010D47]">
+                          {s.registration_number}
+                        </span>
+                      </p>
+                      <h3 className="text-sm font-bold text-[#010D47] break-words">
+                        {s.name}
+                      </h3>
+                    </div>
+                    {s.is_registered ? (
+                      <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                        Registered{s.team_number ? ` (${s.team_number})` : ''}
+                      </span>
+                    ) : (
+                      <span className="inline-flex rounded-full bg-[#FF6600]/12 px-2.5 py-0.5 text-[11px] font-bold text-[#FF6600]">
+                        Not Registered
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                    <span>Gender: <strong className="text-[#010D47]">{s.gender || '—'}</strong></span>
+                    <span>Section: <strong className="text-[#010D47]">{s.section || '—'}</strong></span>
+                    <span>
+                      CGPA:{' '}
+                      <strong className="text-[#010D47]">
+                        {s.cgpa !== null && s.cgpa !== undefined
+                          ? formatCgpaDisplay(s.cgpa, '—')
+                          : '—'}
+                      </strong>
+                    </span>
+                  </div>
+                  <div className="border-t border-slate-100 pt-2 text-xs text-slate-600 space-y-0.5 break-all">
+                    <div>Email: {s.is_registered ? s.email || '—' : '—'}</div>
+                    <div>Mobile: {s.is_registered ? s.mobile_number || '—' : '—'}</div>
+                  </div>
+                </div>
+              ))
+            )}
+          </div>
+
+          <div className="hidden md:block overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <table className="min-w-full divide-y divide-slate-200 text-sm">
+              <thead className="bg-[#010D47] text-white">
+                <tr className="text-left text-xs font-bold uppercase tracking-wider">
+                  <th className="px-3 py-3">S.No</th>
+                  <th className="px-3 py-3">Reg. No</th>
+                  <th className="px-3 py-3">Student Name</th>
+                  <th className="px-3 py-3">Gender</th>
+                  <th className="px-3 py-3">Section</th>
+                  <th className="px-3 py-3">CGPA</th>
+                  <th className="px-3 py-3">Email Address</th>
+                  <th className="px-3 py-3">Mobile Number</th>
+                  <th className="px-3 py-3">Registration Status</th>
                 </tr>
-              ) : (
-                students.map((s, idx) => (
-                  <tr key={s.id} className="hover:bg-slate-50/70">
-                    <td className="px-3 py-3 text-xs font-semibold text-slate-500">
-                      {(page - 1) * PAGE_SIZE + idx + 1}
-                    </td>
-                    <td className="px-3 py-3 font-mono text-xs font-bold text-slate-900">
-                      {s.registration_number}
-                    </td>
-                    <td className="px-3 py-3 font-semibold text-slate-800">
-                      {s.name}
-                    </td>
-                    <td className="px-3 py-3 text-xs text-slate-700">
-                      {s.gender || '—'}
-                    </td>
-                    <td className="px-3 py-3">
-                      {s.section ? (
-                        <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-[#010D47]">
-                          {s.section}
-                        </span>
-                      ) : (
-                        <span className="text-xs text-slate-400">—</span>
-                      )}
-                    </td>
-                    <td className="px-3 py-3 text-xs text-slate-600">
-                      {s.is_registered ? s.email || '—' : '—'}
-                    </td>
-                    <td className="px-3 py-3 font-mono text-xs text-slate-600">
-                      {s.is_registered ? s.mobile_number || '—' : '—'}
-                    </td>
-                    <td className="px-3 py-3">
-                      {s.is_registered ? (
-                        <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                          Registered{s.team_number ? ` (${s.team_number})` : ''}
-                        </span>
-                      ) : (
-                        <span className="inline-flex rounded-full bg-[#FF6600]/12 px-2.5 py-0.5 text-xs font-bold text-[#FF6600]">
-                          Not Registered
-                        </span>
-                      )}
+              </thead>
+              <tbody className="divide-y divide-slate-200">
+                {students.length === 0 ? (
+                  <tr>
+                    <td
+                      colSpan={9}
+                      className="px-4 py-8 text-center text-sm text-slate-500"
+                    >
+                      No students match your current search or filter.
                     </td>
                   </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                ) : (
+                  students.map((s, idx) => (
+                    <tr key={s.id} className="hover:bg-slate-50/70">
+                      <td className="px-3 py-3 text-xs font-semibold text-slate-500">
+                        {(page - 1) * PAGE_SIZE + idx + 1}
+                      </td>
+                      <td className="px-3 py-3 font-mono text-xs font-bold text-slate-900">
+                        {s.registration_number}
+                      </td>
+                      <td className="px-3 py-3 font-semibold text-slate-800">
+                        {s.name}
+                      </td>
+                      <td className="px-3 py-3 text-xs text-slate-700">
+                        {s.gender || '—'}
+                      </td>
+                      <td className="px-3 py-3">
+                        {s.section ? (
+                          <span className="inline-flex rounded-md bg-slate-100 px-2 py-0.5 text-xs font-bold text-[#010D47]">
+                            {s.section}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-slate-400">—</span>
+                        )}
+                      </td>
+                      <td className="px-3 py-3 font-mono text-xs font-semibold text-[#010D47]">
+                        {s.cgpa !== null && s.cgpa !== undefined
+                          ? formatCgpaDisplay(s.cgpa, '—')
+                          : '—'}
+                      </td>
+                      <td className="px-3 py-3 text-xs text-slate-600">
+                        {s.is_registered ? s.email || '—' : '—'}
+                      </td>
+                      <td className="px-3 py-3 font-mono text-xs text-slate-600">
+                        {s.is_registered ? s.mobile_number || '—' : '—'}
+                      </td>
+                      <td className="px-3 py-3">
+                        {s.is_registered ? (
+                          <span className="inline-flex rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
+                            Registered{s.team_number ? ` (${s.team_number})` : ''}
+                          </span>
+                        ) : (
+                          <span className="inline-flex rounded-full bg-[#FF6600]/12 px-2.5 py-0.5 text-xs font-bold text-[#FF6600]">
+                            Not Registered
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
 
       {!loading && totalCount > 0 && (

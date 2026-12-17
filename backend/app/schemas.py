@@ -74,6 +74,9 @@ class StudentProfileResponse(BaseModel):
     mobile_number: str | None = None
     email: str | None = None
     cgpa: float | None = None
+    cgpa_display: str = "Not Available"
+    branch: str | None = None
+    year: str | None = None
     section: str | None = None
     group_name: str | None = None
     has_submitted_team: bool = False
@@ -133,6 +136,10 @@ class VerifyMemberResponse(BaseModel):
     preloaded_section: str | None = None
     preloaded_group: str | None = None
     preloaded_gender: str | None = None
+    preloaded_cgpa: float | None = None
+    preloaded_cgpa_display: str | None = None
+    preloaded_branch: str | None = None
+    preloaded_year: str | None = None
     already_registered: bool = False
     not_found: bool = False
 
@@ -143,7 +150,9 @@ class TeamMemberInput(BaseModel):
     gender: Literal["Male", "Female"] | None = None
     mobile_number: str = Field(..., min_length=10, max_length=20)
     email: EmailStr
-    cgpa: Decimal = Field(..., ge=Decimal("0.00"), le=Decimal("10.00"))
+    cgpa: Decimal | None = Field(default=None, ge=Decimal("0.00"), le=Decimal("10.00"))
+    branch: str | None = Field(default=None, max_length=40)
+    year: str | None = Field(default=None, max_length=20)
     section: str | None = Field(default=None, max_length=10)
     github_url: str = Field(..., min_length=10, max_length=500)
     linkedin_url: str = Field(..., min_length=10, max_length=500)
@@ -201,7 +210,9 @@ class TeamMemberInput(BaseModel):
 
     @field_validator("cgpa")
     @classmethod
-    def validate_cgpa(cls, v: Decimal) -> Decimal:
+    def validate_cgpa(cls, v: Decimal | None) -> Decimal | None:
+        if v is None:
+            return None
         return validate_cgpa_value(v)
 
     @field_validator("section")
@@ -306,7 +317,10 @@ class TeamMemberResponse(BaseModel):
     gender: str
     mobile_number: str
     email: str
-    cgpa: float
+    cgpa: float | None = None
+    cgpa_display: str = "Not Available"
+    branch: str | None = None
+    year: str | None = None
     section: str
     group_name: str
     github_url: str
@@ -398,6 +412,9 @@ class TeamResponse(BaseModel):
     team_size: int
     leader_name: str
     leader_registration_number: str
+    allocated_faculty_id: int | None = None
+    allocated_faculty_name: str | None = None
+    allocated_faculty_code: str | None = None
     is_locked: bool
     submitted_at: datetime
     members: list[TeamMemberResponse]
@@ -414,6 +431,8 @@ class AdminStudentCreateRequest(BaseModel):
     mobile_number: str | None = None
     email: EmailStr | None = None
     cgpa: Decimal | None = None
+    branch: str | None = None
+    year: str | None = None
     section: str | None = None
     group_name: Literal["A", "B"] | None = None
 
@@ -508,6 +527,9 @@ class AdminStudentListItem(BaseModel):
     mobile_number: str | None = None
     email: str | None = None
     cgpa: float | None = None
+    cgpa_display: str = "Not Available"
+    branch: str | None = None
+    year: str | None = None
     section: str | None = None
     group_name: str | None = None
     group_display: str | None = None
@@ -523,17 +545,75 @@ class StudentUploadRowError(BaseModel):
     error: str
 
 
+class StudentImportChangePreview(BaseModel):
+    registration_number: str
+    name: str
+    action: Literal["INSERT", "UPDATE", "DELETE"]
+    section: str | None = None
+    branch: str | None = None
+    year: str | None = None
+    previous_cgpa: float | None = None
+    new_cgpa: float | None = None
+    previous_cgpa_display: str | None = None
+    new_cgpa_display: str | None = None
+    changed_fields: list[str] = []
+
+
 class StudentUploadResponse(BaseModel):
+    filename: str | None = None
+    dry_run: bool = False
     total_rows: int
     imported_count: int
     updated_count: int
     skipped_count: int
+    unchanged_count: int = 0
     duplicate_count: int = 0
     invalid_count: int = 0
     failed_count: int
+    manual_verification_count: int = 0
+    removed_count: int = 0
     group_a_count: int = 0
     group_b_count: int = 0
     errors: list[StudentUploadRowError]
+    manual_verification_rows: list[StudentUploadRowError] = []
+    preview_changes: list[StudentImportChangePreview] = []
+
+
+class StudentDataFileInfo(BaseModel):
+    found: bool
+    filename: str | None = None
+    relative_path: str | None = None
+    size_bytes: int | None = None
+    modified_at: datetime | None = None
+    file_hash: str | None = None
+    is_new_or_modified: bool = False
+
+
+class StudentImportLogItem(BaseModel):
+    id: int
+    admin_username: str
+    filename: str
+    file_hash: str | None = None
+    source_type: str
+    status: str
+    total_rows: int
+    inserted_count: int
+    updated_count: int
+    unchanged_count: int
+    invalid_count: int
+    duplicate_count: int
+    manual_verification_count: int
+    created_at: datetime
+
+
+class StudentDataManagementOverview(BaseModel):
+    data_directory: str
+    total_students_in_db: int
+    students_with_cgpa: int
+    students_without_cgpa: int
+    latest_data_file: StudentDataFileInfo
+    last_import: StudentImportLogItem | None = None
+    recent_logs: list[StudentImportLogItem] = []
 
 
 class AdminDashboardStats(BaseModel):
@@ -548,6 +628,11 @@ class AdminDashboardStats(BaseModel):
     email_sent_count: int = 0
     email_failed_count: int = 0
     email_pending_count: int = 0
+    total_faculty: int = 0
+    active_faculty: int = 0
+    total_allocated_teams: int = 0
+    unallocated_teams: int = 0
+    total_students_under_faculty: int = 0
 
 
 class PortalAvailabilityResponse(BaseModel):
@@ -598,3 +683,241 @@ class ServerActionResponse(BaseModel):
     message: str
     deployment_id: str | None = None
     timestamp: datetime
+
+
+class FacultySubjectItem(BaseModel):
+    id: int | None = None
+    subject_order: int
+    subject_name: str
+    year: str | None = None
+    semester: str | None = None
+    section: str | None = None
+
+
+class FacultySummaryItem(BaseModel):
+    id: int
+    faculty_code: str
+    original_serial_number: int
+    name: str
+    department: str
+    designation: str | None = None
+    subjects_assigned: str | None = None
+    year: str | None = None
+    semester: str | None = None
+    section: str | None = None
+    admin_responsibilities: str | None = None
+    email: str | None = None
+    mobile: str | None = None
+    status: Literal["Active", "Inactive"]
+    two_p_teams: int = 0
+    three_p_teams: int = 0
+    four_p_teams: int = 0
+    total_teams: int = 0
+    total_students: int = 0
+    subjects: list[FacultySubjectItem] = []
+    created_at: datetime
+    updated_at: datetime
+
+
+class FacultyAllocatedTeamItem(BaseModel):
+    allocation_id: int
+    team_id: int
+    team_number: str
+    team_size: int
+    group_name: str
+    leader_name: str
+    leader_registration_number: str
+    is_locked: bool
+    allocated_by: str
+    allocated_at: datetime
+    submitted_at: datetime
+    members: list[TeamMemberResponse] = []
+
+
+class FacultyDetailResponse(FacultySummaryItem):
+    assigned_teams: list[FacultyAllocatedTeamItem] = []
+
+
+class FacultyCreateRequest(BaseModel):
+    original_serial_number: int | None = Field(default=None, ge=1, le=9999)
+    faculty_code: str | None = Field(default=None, max_length=20)
+    name: str = Field(..., min_length=2, max_length=150)
+    department: str = Field(default="CSE", min_length=2, max_length=80)
+    designation: str | None = Field(default=None, max_length=120)
+    subjects_assigned: str | None = Field(default=None, max_length=1000)
+    year: str | None = Field(default=None, max_length=40)
+    semester: str | None = Field(default=None, max_length=40)
+    section: str | None = Field(default=None, max_length=80)
+    admin_responsibilities: str | None = Field(default=None, max_length=1000)
+    email: EmailStr | None = None
+    mobile: str | None = Field(default=None, max_length=20)
+    status: Literal["Active", "Inactive"] = "Active"
+    subjects: list[FacultySubjectItem] = []
+
+    @field_validator("faculty_code")
+    @classmethod
+    def clean_faculty_code(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = re.sub(r"\s+", "", v.strip()).upper()
+        if not cleaned:
+            return None
+        if not re.match(r"^[A-Z0-9][A-Z0-9_-]{1,19}$", cleaned):
+            raise ValueError(
+                "Faculty ID must be 2-20 characters using letters, numbers, '-' or '_'."
+            )
+        return cleaned
+
+    @field_validator("name")
+    @classmethod
+    def clean_faculty_name(cls, v: str) -> str:
+        cleaned = normalize_name(v)
+        if not cleaned:
+            raise ValueError("Faculty name is required.")
+        if len(cleaned) < 2 or not re.match(r"^[A-Za-z][A-Za-z .',()&-]{1,149}$", cleaned):
+            raise ValueError(
+                "Enter a valid faculty name (starts with a letter, at least 2 characters)."
+            )
+        return cleaned
+
+    @field_validator("department")
+    @classmethod
+    def clean_department(cls, v: str) -> str:
+        cleaned = normalize_name(v)
+        return cleaned or "CSE"
+
+    @field_validator("email")
+    @classmethod
+    def clean_faculty_email(cls, v: EmailStr | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = normalize_email(str(v))
+        if cleaned and not is_valid_email(cleaned):
+            raise ValueError("Enter a valid email address.")
+        return cleaned or None
+
+    @field_validator("mobile")
+    @classmethod
+    def clean_faculty_mobile(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        cleaned = normalize_mobile(v)
+        if not MOBILE_REGEX.match(cleaned):
+            raise ValueError("Enter a valid 10-digit Indian mobile number starting with 6-9.")
+        return cleaned
+
+
+class FacultyUpdateRequest(BaseModel):
+    name: str | None = Field(default=None, min_length=2, max_length=150)
+    department: str | None = Field(default=None, min_length=2, max_length=80)
+    designation: str | None = Field(default=None, max_length=120)
+    subjects_assigned: str | None = Field(default=None, max_length=1000)
+    year: str | None = Field(default=None, max_length=40)
+    semester: str | None = Field(default=None, max_length=40)
+    section: str | None = Field(default=None, max_length=80)
+    admin_responsibilities: str | None = Field(default=None, max_length=1000)
+    email: EmailStr | None = None
+    mobile: str | None = Field(default=None, max_length=20)
+    status: Literal["Active", "Inactive"] | None = None
+    subjects: list[FacultySubjectItem] | None = None
+    two_p_teams: int | None = Field(default=None, ge=0, le=999)
+    three_p_teams: int | None = Field(default=None, ge=0, le=999)
+    four_p_teams: int | None = Field(default=None, ge=0, le=999)
+
+    @field_validator("name")
+    @classmethod
+    def clean_opt_faculty_name(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = normalize_name(v)
+        if not cleaned:
+            raise ValueError("Faculty name cannot be empty.")
+        if len(cleaned) < 2 or not re.match(r"^[A-Za-z][A-Za-z .',()&-]{1,149}$", cleaned):
+            raise ValueError(
+                "Enter a valid faculty name (starts with a letter, at least 2 characters)."
+            )
+        return cleaned
+
+    @field_validator("department")
+    @classmethod
+    def clean_opt_department(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        return normalize_name(v) or None
+
+    @field_validator("email")
+    @classmethod
+    def clean_opt_email(cls, v: EmailStr | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = normalize_email(str(v))
+        if cleaned and not is_valid_email(cleaned):
+            raise ValueError("Enter a valid email address.")
+        return cleaned or None
+
+    @field_validator("mobile")
+    @classmethod
+    def clean_opt_mobile(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        cleaned = normalize_mobile(v)
+        if not MOBILE_REGEX.match(cleaned):
+            raise ValueError("Enter a valid 10-digit Indian mobile number starting with 6-9.")
+        return cleaned
+
+
+class FacultyTeamCountsUpdateRequest(BaseModel):
+    two_p_teams: int = Field(..., ge=0, le=999)
+    three_p_teams: int = Field(..., ge=0, le=999)
+    four_p_teams: int = Field(..., ge=0, le=999)
+
+
+class FacultyTeamAssignRequest(BaseModel):
+    faculty_id: int = Field(..., ge=1)
+    team_id: int = Field(..., ge=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class FacultyTeamReassignRequest(BaseModel):
+    new_faculty_id: int = Field(..., ge=1)
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class AllocationHistoryItem(BaseModel):
+    id: int
+    team_id: int | None = None
+    team_number: str
+    previous_faculty_id: int | None = None
+    previous_faculty_name: str | None = None
+    new_faculty_id: int | None = None
+    new_faculty_name: str | None = None
+    action: str
+    reason: str | None = None
+    changed_by: str
+    changed_at: datetime
+
+
+class FacultyImportResponse(BaseModel):
+    total_rows_read: int
+    imported_count: int
+    updated_count: int
+    skipped_count: int
+    missing_serial_numbers: list[int] = []
+    errors: list[str] = []
+
+
+class FacultyDashboardOverview(BaseModel):
+    total_faculty: int
+    active_faculty: int
+    inactive_faculty: int
+    assigned_faculty: int = 0
+    total_registered_teams: int = 0
+    total_allocated_teams: int
+    unallocated_teams: int
+    total_two_p_teams: int
+    total_three_p_teams: int
+    total_four_p_teams: int
+    total_students_under_faculty: int
+    faculty_without_teams: list[FacultySummaryItem] = []
+    faculty_workload: list[FacultySummaryItem] = []
+    missing_serial_numbers: list[int] = []

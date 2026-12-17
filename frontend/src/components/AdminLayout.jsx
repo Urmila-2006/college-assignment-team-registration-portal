@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   FileSpreadsheet,
+  GraduationCap,
   LayoutDashboard,
   LogOut,
   Menu,
@@ -32,7 +33,7 @@ const ADMIN_NAV_ITEMS = [
   },
   {
     to: '/admin/upload',
-    label: 'Upload Students',
+    label: 'Student Data Management',
     icon: Upload,
     end: true,
   },
@@ -40,6 +41,12 @@ const ADMIN_NAV_ITEMS = [
     to: '/admin/teams',
     label: 'Teams',
     icon: ShieldCheck,
+    end: false,
+  },
+  {
+    to: '/admin/faculty',
+    label: 'Faculty Management',
+    icon: GraduationCap,
     end: false,
   },
   {

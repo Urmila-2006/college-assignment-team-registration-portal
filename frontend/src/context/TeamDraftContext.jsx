@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react'
-import { TERMS_VERSION, emptyMemberDraft } from '../services/validation'
+import { TERMS_VERSION, emptyMemberDraft, formatCgpaDisplay } from '../services/validation'
 import { useAuth } from './AuthContext'
 
 const TeamDraftContext = createContext(null)
@@ -101,7 +101,10 @@ export function TeamDraftProvider({ children }) {
         cgpa:
           profile.cgpa !== null && profile.cgpa !== undefined
             ? String(profile.cgpa)
-            : currentLeader.cgpa,
+            : '',
+        cgpa_display: profile.cgpa_display || formatCgpaDisplay(profile.cgpa),
+        branch: profile.branch || 'CSE',
+        year: profile.year || 'III Year',
         section: profile.section || currentLeader.section,
         verified: true,
         verifyMessage: 'Verified Logged-in Student',
@@ -110,6 +113,9 @@ export function TeamDraftProvider({ children }) {
           student_name: true,
           registration_number: true,
           gender: true,
+          branch: true,
+          year: true,
+          cgpa: true,
           section: Boolean(profile.section),
         },
       }

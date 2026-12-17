@@ -13,6 +13,7 @@ import { useTeamDraft } from '../../context/TeamDraftContext'
 import {
   TERMS_VERSION,
   buildTermsConfirmationText,
+  formatCgpaDisplay,
   normalizeEmail,
   normalizeMobile,
   normalizeName,
@@ -75,7 +76,12 @@ export default function TeamReviewPage() {
           gender: m.gender,
           mobile_number: normalizeMobile(m.mobile_number),
           email: normalizeEmail(m.email),
-          cgpa: Number(Number(m.cgpa).toFixed(2)),
+          cgpa:
+            m.cgpa !== '' && m.cgpa !== null && m.cgpa !== undefined
+              ? Number(m.cgpa)
+              : null,
+          branch: m.branch || null,
+          year: m.year || null,
           section: m.section.trim().toUpperCase(),
           github_url: m.github_url.trim(),
           linkedin_url: m.linkedin_url.trim(),
@@ -206,7 +212,7 @@ export default function TeamReviewPage() {
                     </div>
                     <div>
                       <span className="font-semibold text-[#010D47]">CGPA:</span>{' '}
-                      {Number(m.cgpa).toFixed(2)}
+                      {formatCgpaDisplay(m.cgpa)}
                     </div>
                   </div>
 

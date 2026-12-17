@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_token_payload
 from app.models import Admin, Student, TeamMember
-from app.rate_limit import rate_limit
+from app.rate_limit import check_student_login_account_rate_limit, rate_limit
 from app.schemas import (
     AdminLoginRequest,
     AuthUserResponse,
@@ -37,13 +37,26 @@ def _set_auth_cookie(response: Response, token: str) -> None:
 
 @router.post(
     "/student/login",
-    dependencies=[Depends(rate_limit("student_login", 12, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "student_login_ip",
+                settings.RATE_LIMIT_STUDENT_LOGIN_IP_PER_MIN,
+                60,
+                key_by="ip",
+            )
+        )
+    ],
 )
 def student_login(
     payload: StudentLoginRequest,
+    request: Request,
     response: Response,
     db: Session = Depends(get_db),
 ):
+    check_student_login_account_rate_limit(
+        request, response, payload.registration_number
+    )
     ensure_student_portal_available(db)
     student = (
         db.query(Student)
@@ -104,7 +117,16 @@ def student_login(
 
 @router.post(
     "/admin/login",
-    dependencies=[Depends(rate_limit("admin_login", 8, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_login",
+                settings.RATE_LIMIT_ADMIN_LOGIN_PER_MIN,
+                60,
+                key_by="ip",
+            )
+        )
+    ],
 )
 def admin_login(
     payload: AdminLoginRequest,
@@ -160,7 +182,20 @@ def logout(response: Response):
     return {"message": "Logged out successfully."}
 
 
-@router.get("/me", response_model=AuthUserResponse)
+@router.get(
+    "/me",
+    response_model=AuthUserResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
 def get_me(
     payload: dict = Depends(get_token_payload),
     db: Session = Depends(get_db),

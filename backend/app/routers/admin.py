@@ -5,9 +5,11 @@ from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
+from app.cache import cache_delete, cache_get_json, cache_set_json
+from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_admin
-from app.models import Admin, EmailLog, Student, Team, TeamMember
+from app.models import Admin, EmailLog, Faculty, FacultyTeamAllocation, Student, Team, TeamMember
 from app.rate_limit import rate_limit
 from app.schemas import (
     AdminDashboardStats,
@@ -20,6 +22,7 @@ from app.schemas import (
     ServerStatusResponse,
     SmtpTestRequest,
     SmtpTestResponse,
+    StudentDataManagementOverview,
     StudentUploadResponse,
     TeamClearResponse,
     TeamEmailRetryResponse,
@@ -44,8 +47,12 @@ from app.services.server_management_service import (
     trigger_server_stop,
 )
 from app.services.student_import_service import (
+    _compute_file_hash,
     generate_sample_template_xlsx,
+    get_student_data_management_overview,
+    import_latest_from_data_dir,
     import_students_from_file,
+    record_student_import_log,
 )
 from app.services.team_service import (
     clear_team_registration,
@@ -55,6 +62,7 @@ from app.services.team_service import (
 from app.services.validation import (
     DUPLICATE_EMAIL_MESSAGE,
     DUPLICATE_MOBILE_MESSAGE,
+    format_cgpa_display,
     normalize_email,
     normalize_mobile,
     parse_dob_ddmmyyyy,
@@ -62,6 +70,8 @@ from app.services.validation import (
     resolve_student_group_display,
 )
 
+settings = get_settings()
+ADMIN_STATS_CACHE_KEY = "admin:stats:v1"
 router = APIRouter(prefix="/api/admin", tags=["Admin"])
 
 
@@ -87,6 +97,9 @@ def _serialize_admin_student(student: Student) -> AdminStudentListItem:
         mobile_number=resolved_mobile,
         email=resolved_email,
         cgpa=float(student.cgpa) if student.cgpa is not None else None,
+        cgpa_display=format_cgpa_display(student.cgpa),
+        branch=student.branch or "CSE",
+        year=student.year or "III Year",
         section=student.section,
         group_name=group_code,
         group_display=group_display,
@@ -97,11 +110,28 @@ def _serialize_admin_student(student: Student) -> AdminStudentListItem:
     )
 
 
-@router.get("/stats", response_model=AdminDashboardStats)
+@router.get(
+    "/stats",
+    response_model=AdminDashboardStats,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
 def get_dashboard_stats(
     _admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
+    cached = cache_get_json(ADMIN_STATS_CACHE_KEY)
+    if isinstance(cached, dict) and "total_students" in cached:
+        return AdminDashboardStats(**cached)
+
     total_students = db.query(func.count(Student.id)).scalar() or 0
     team_agg = db.query(
         func.count(Team.id),
@@ -126,7 +156,26 @@ def get_dashboard_stats(
         func.coalesce(func.sum(case((EmailLog.status == "PENDING", 1), else_=0)), 0),
     ).one()
 
-    return AdminDashboardStats(
+    fac_agg = db.query(
+        func.count(Faculty.id),
+        func.coalesce(func.sum(case((Faculty.status == "Active", 1), else_=0)), 0),
+    ).one()
+    total_faculty = int(fac_agg[0] or 0)
+    active_faculty = int(fac_agg[1] or 0)
+
+    alloc_agg = (
+        db.query(
+            func.count(FacultyTeamAllocation.id),
+            func.coalesce(func.sum(Team.team_size), 0),
+        )
+        .join(Team, Team.id == FacultyTeamAllocation.team_id)
+        .one()
+    )
+    total_allocated_teams = int(alloc_agg[0] or 0)
+    unallocated_teams = max(0, total_teams - total_allocated_teams)
+    total_students_under_faculty = int(alloc_agg[1] or 0)
+
+    stats = AdminDashboardStats(
         total_students=total_students,
         total_teams=total_teams,
         two_member_teams=two_member_teams,
@@ -138,12 +187,32 @@ def get_dashboard_stats(
         email_sent_count=int(email_agg[0] or 0),
         email_failed_count=int(email_agg[1] or 0),
         email_pending_count=int(email_agg[2] or 0),
+        total_faculty=total_faculty,
+        active_faculty=active_faculty,
+        total_allocated_teams=total_allocated_teams,
+        unallocated_teams=unallocated_teams,
+        total_students_under_faculty=total_students_under_faculty,
     )
+    cache_set_json(
+        ADMIN_STATS_CACHE_KEY,
+        stats.model_dump(),
+        settings.CACHE_ADMIN_STATS_TTL_SECONDS,
+    )
+    return stats
 
 
 @router.get(
     "/students",
-    dependencies=[Depends(rate_limit("admin_student_search", 60, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def list_students(
     search: str | None = Query(default=None),
@@ -243,6 +312,8 @@ def add_student(
         mobile_number=norm_mobile or None,
         email=norm_email or None,
         cgpa=payload.cgpa,
+        branch=payload.branch or "CSE",
+        year=payload.year or "III Year",
         section=payload.section,
         group_name=resolved_group,
     )
@@ -263,6 +334,7 @@ def add_student(
             detail=detail,
         ) from exc
     db.refresh(student)
+    cache_delete(ADMIN_STATS_CACHE_KEY)
     return _serialize_admin_student(student)
 
 
@@ -278,7 +350,9 @@ def add_student(
 )
 async def upload_students(
     file: UploadFile = File(...),
-    _admin: Admin = Depends(get_current_admin),
+    dry_run: bool = Query(default=False),
+    replace_missing: bool = Query(default=False),
+    admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
     if not file.filename:
@@ -287,11 +361,116 @@ async def upload_students(
             detail="No file uploaded.",
         )
     content = await file.read()
+    file_hash = _compute_file_hash(content)
     try:
-        return import_students_from_file(db, file.filename, content)
+        res = import_students_from_file(
+            db,
+            file.filename,
+            content,
+            dry_run=dry_run,
+            replace_missing=replace_missing,
+        )
+        if not dry_run:
+            record_student_import_log(
+                db,
+                filename=file.filename,
+                file_hash=file_hash,
+                source_type="UPLOAD",
+                admin_id=admin.id,
+                admin_username=admin.username,
+                summary=res,
+            )
+            cache_delete(ADMIN_STATS_CACHE_KEY)
+        return res
     except ValueError as exc:
+        if not dry_run:
+            try:
+                record_student_import_log(
+                    db,
+                    filename=file.filename,
+                    file_hash=file_hash,
+                    source_type="UPLOAD",
+                    admin_id=admin.id,
+                    admin_username=admin.username,
+                    error_message=str(exc),
+                )
+            except Exception:
+                pass
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)
+        ) from exc
+
+
+@router.get(
+    "/students/data-management",
+    response_model=StudentDataManagementOverview,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_data_management_overview(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return get_student_data_management_overview(db)
+
+
+@router.post(
+    "/students/data-dir/preview",
+    response_model=StudentUploadResponse,
+    dependencies=[Depends(rate_limit("admin_student_upload", 15, 60))],
+)
+def preview_latest_data_dir_excel(
+    replace_missing: bool = Query(default=False),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        return import_latest_from_data_dir(
+            db,
+            dry_run=True,
+            replace_missing=replace_missing,
+            admin_id=admin.id,
+            admin_username=admin.username,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+
+
+@router.post(
+    "/students/data-dir/import",
+    response_model=StudentUploadResponse,
+    dependencies=[Depends(rate_limit("admin_student_upload", 10, 60))],
+)
+def import_latest_data_dir_excel(
+    replace_missing: bool = Query(default=False),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        res = import_latest_from_data_dir(
+            db,
+            dry_run=False,
+            replace_missing=replace_missing,
+            admin_id=admin.id,
+            admin_username=admin.username,
+        )
+        cache_delete(ADMIN_STATS_CACHE_KEY)
+        return res
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
         ) from exc
 
 
@@ -311,7 +490,16 @@ def download_student_upload_template(
 
 @router.get(
     "/teams",
-    dependencies=[Depends(rate_limit("admin_team_list", 60, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def list_teams(
     group_name: str | None = Query(default=None),
@@ -327,6 +515,7 @@ def list_teams(
         joinedload(Team.members).joinedload(TeamMember.student),
         joinedload(Team.terms_acceptance),
         joinedload(Team.email_logs),
+        joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
     )
 
     if team_size is not None:
@@ -374,6 +563,7 @@ def get_team_details(
             joinedload(Team.members).joinedload(TeamMember.student),
             joinedload(Team.terms_acceptance),
             joinedload(Team.email_logs),
+            joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
         )
         .filter(Team.id == team_id)
         .first()
@@ -463,6 +653,7 @@ def retry_team_emails(
 ):
     try:
         result = send_team_confirmation_emails(db, team_id)
+        cache_delete(ADMIN_STATS_CACHE_KEY)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
@@ -480,6 +671,7 @@ def send_all_team_emails_bulk(
     db: Session = Depends(get_db),
 ):
     result = send_all_registered_team_emails(db)
+    cache_delete(ADMIN_STATS_CACHE_KEY)
     return BulkEmailRetryResponse(**result)
 
 
@@ -493,6 +685,7 @@ def retry_failed_emails_bulk(
     db: Session = Depends(get_db),
 ):
     result = retry_all_failed_emails(db)
+    cache_delete(ADMIN_STATS_CACHE_KEY)
     return BulkEmailRetryResponse(**result)
 
 
@@ -512,7 +705,16 @@ async def admin_test_smtp(
 
 @router.get(
     "/reports/all/zip",
-    dependencies=[Depends(rate_limit("admin_reports", 20, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_reports",
+                settings.RATE_LIMIT_ADMIN_REPORTS_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def download_all_reports_zip(
     _admin: Admin = Depends(get_current_admin),
@@ -530,7 +732,16 @@ def download_all_reports_zip(
 
 @router.get(
     "/reports/{report_name}",
-    dependencies=[Depends(rate_limit("admin_reports", 20, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_reports",
+                settings.RATE_LIMIT_ADMIN_REPORTS_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def download_single_excel_report(
     report_name: str,
@@ -563,7 +774,16 @@ def admin_server_status(
 @router.post(
     "/server/start",
     response_model=ServerActionResponse,
-    dependencies=[Depends(rate_limit("admin_server_control", 10, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_server_control",
+                settings.RATE_LIMIT_ADMIN_SERVER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def admin_server_start(
     admin: Admin = Depends(get_current_admin),
@@ -575,7 +795,16 @@ def admin_server_start(
 @router.post(
     "/server/stop",
     response_model=ServerActionResponse,
-    dependencies=[Depends(rate_limit("admin_server_control", 10, 60))],
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_server_control",
+                settings.RATE_LIMIT_ADMIN_SERVER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
 )
 def admin_server_stop(
     admin: Admin = Depends(get_current_admin),
