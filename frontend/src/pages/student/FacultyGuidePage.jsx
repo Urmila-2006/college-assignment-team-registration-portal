@@ -14,7 +14,7 @@ import {
 import { api } from '../../services/api'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
-import { TeamDetailsSkeleton } from '../../components/Skeletons'
+import { FacultyGuideSkeleton } from '../../components/Skeletons'
 
 export default function FacultyGuidePage() {
   const [data, setData] = useState(null)
@@ -71,19 +71,29 @@ export default function FacultyGuidePage() {
     }
   }
 
-  if (loading && !data) {
-    return <TeamDetailsSkeleton />
+  if (loading) {
+    return <FacultyGuideSkeleton />
   }
 
   if (!data && error) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-10 space-y-4">
-        <AlertBanner type="info" title="Faculty Guide Selection">
+        <AlertBanner type="error" title="Unable to load faculty details. Please try again.">
           {error}
         </AlertBanner>
-        <Link to="/status" className="btn-secondary inline-flex py-2 px-4 text-sm">
-          Back to Team Status
-        </Link>
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => loadStatus()}
+            className="btn-primary inline-flex py-2 px-5 text-sm"
+          >
+            <RefreshCw className="h-4 w-4" />
+            Retry
+          </button>
+          <Link to="/status" className="btn-secondary inline-flex py-2 px-4 text-sm">
+            Back to Team Status
+          </Link>
+        </div>
       </div>
     )
   }
@@ -219,7 +229,7 @@ export default function FacultyGuidePage() {
                   Faculty Guide Selection Is Currently Not Available!
                 </h2>
                 <p className="text-sm text-slate-700 leading-relaxed">
-                  Faculty guide selection has not been started by the college administration. Please wait. Once the Faculty Selection Server is activated, the administration will notify you.
+                  Please wait. The college administration will notify you once faculty guide selection is activated.
                 </p>
               </div>
               <div className="inline-flex items-center gap-2 rounded-full bg-white border border-amber-200 px-4 py-1.5 text-xs font-bold text-amber-800">
@@ -248,7 +258,7 @@ export default function FacultyGuidePage() {
 
               {faculties.length === 0 ? (
                 <AlertBanner type="warning">
-                  No eligible faculty members are currently configured for selection. Please contact the administrator.
+                  No faculty members are currently available.
                 </AlertBanner>
               ) : (
                 <>

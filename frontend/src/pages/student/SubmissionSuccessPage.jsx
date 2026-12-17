@@ -89,7 +89,7 @@ export default function SubmissionSuccessPage() {
               <Link to="/status" className="btn-secondary py-2.5 px-5 text-xs sm:text-sm">
                 View Full Team Registration Status
               </Link>
-              <Link to="/faculty-guide" className="btn-primary py-2.5 px-6 text-xs sm:text-sm">
+              <Link to="/faculty-guide" state={{ team }} className="btn-primary py-2.5 px-6 text-xs sm:text-sm">
                 Next
                 <ArrowRight className="h-4 w-4" />
               </Link>
