@@ -37,10 +37,14 @@ VALID_GENDERS = ("Male", "Female")
 VALID_SECTIONS = ("A1", "A2", "A3", "A4", "A5", "A6")
 
 DOB_REGEX = re.compile(r"^(0[1-9]|[12][0-9]|3[01])[/-](0[1-9]|1[0-2])[/-](\d{4})$")
-REG_NO_REGEX = re.compile(r"^[A-Z0-9]{4,32}$")
-MOBILE_REGEX = re.compile(r"^[6-9]\d{9}$")
+REG_NO_REGEX = re.compile(r"^[0-9]{5}[A-Z0-9]{5}$")
+NAME_REGEX = re.compile(r"^[A-Za-z][A-Za-z .'-]{0,99}$")
+EMAIL_REGEX = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
+MOBILE_REGEX = re.compile(r"^[6-9][0-9]{9}$")
+CGPA_REGEX = re.compile(r"^(?:10(?:\.0{1,2})?|[0-9](?:\.[0-9]{1,2})?)$")
+SECTION_REGEX = re.compile(r"^(A1|A2|A3|A4|A5|A6)$")
 GITHUB_REGEX = re.compile(
-    r"^https?://(www\.)?github\.com/[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/?$"
+    r"^https://(?:www\.)?github\.com/[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/?$"
 )
 GITHUB_RESERVED_USERNAMES = {
     "about",
@@ -70,7 +74,7 @@ GITHUB_RESERVED_USERNAMES = {
     "trending",
 }
 LINKEDIN_REGEX = re.compile(
-    r"^https?://([a-z]{2,3}\.)?linkedin\.com/in/[A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9]/?$"
+    r"^https://(?:[a-z]{2,3}\.)?linkedin\.com/in/[A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9]/?$"
 )
 
 TERMS_VERSION = "v2.0-team-size"
@@ -169,13 +173,22 @@ def normalize_mobile(value: str | None) -> str:
     return cleaned
 
 
+def is_valid_email(value: str | None) -> bool:
+    return bool(EMAIL_REGEX.match(normalize_email(value)))
+
+
+def is_valid_student_name(value: str | None) -> bool:
+    cleaned = normalize_name(str(value or ""))
+    return len(cleaned) >= 2 and bool(NAME_REGEX.match(cleaned))
+
+
 def normalize_github_url(value: str) -> str:
     raw = value.strip()
     if not raw:
         return ""
     raw_no_query = raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
     match = re.match(
-        r"^https?://(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})$",
+        r"^https://(?:www\.)?github\.com/([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})$",
         raw_no_query,
         re.IGNORECASE,
     )
@@ -198,7 +211,7 @@ def normalize_linkedin_url(value: str) -> str:
         return ""
     raw_no_query = raw.split("?", 1)[0].split("#", 1)[0].rstrip("/")
     match = re.match(
-        r"^https?://(?:[a-z]{2,3}\.)?linkedin\.com/in/([A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9])$",
+        r"^https://(?:[a-z]{2,3}\.)?linkedin\.com/in/([A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9])$",
         raw_no_query,
         re.IGNORECASE,
     )
@@ -279,8 +292,11 @@ def format_dob_ddmmyyyy(dob: date) -> str:
 
 
 def validate_cgpa_value(value: Decimal | float | int | str) -> Decimal:
+    raw = str(value).strip()
+    if isinstance(value, str) and not CGPA_REGEX.match(raw):
+        raise ValueError("CGPA must be between 0.00 and 10.00 with up to 2 decimal places.")
     try:
-        dec = Decimal(str(value)).quantize(Decimal("0.01"))
+        dec = Decimal(raw).quantize(Decimal("0.01"))
     except Exception as exc:
         raise ValueError("CGPA must be a valid decimal number.") from exc
     if dec < Decimal("0.00") or dec > Decimal("10.00"):

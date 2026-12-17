@@ -1,7 +1,20 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Plus, Search, UserPlus } from 'lucide-react'
 import { api } from '../../services/api'
-import { ALL_SECTIONS, validateDobValue } from '../../services/validation'
+import {
+  ALL_SECTIONS,
+  EMAIL_REGEX,
+  MOBILE_REGEX,
+  REG_NO_REGEX,
+  SECTION_REGEX,
+  isValidCgpa,
+  isValidStudentName,
+  normalizeEmail,
+  normalizeMobile,
+  normalizeName,
+  normalizeRegNo,
+  validateDobValue,
+} from '../../services/validation'
 import AlertBanner from '../../components/AlertBanner'
 import DobInput from '../../components/DobInput'
 import { TableSkeleton } from '../../components/Skeletons'
@@ -41,6 +54,7 @@ export default function AdminStudentsPage() {
     cgpa: '',
   })
   const [addError, setAddError] = useState('')
+  const [addFieldErrors, setAddFieldErrors] = useState({})
   const [addSuccess, setAddSuccess] = useState('')
   const [adding, setAdding] = useState(false)
 
@@ -93,28 +107,63 @@ export default function AdminStudentsPage() {
     e.preventDefault()
     setAddError('')
     setAddSuccess('')
+
+    const cleanReg = normalizeRegNo(formState.registration_number)
+    const cleanName = normalizeName(formState.name)
+    const cleanMobile = normalizeMobile(formState.mobile_number)
+    const cleanEmail = normalizeEmail(formState.email)
+    const cleanSection = String(formState.section || '').trim().toUpperCase()
+    const fieldErrs = {}
+
+    if (!REG_NO_REGEX.test(cleanReg)) {
+      fieldErrs.registration_number = 'Enter a valid 10-character HTNO (e.g., 24091A0501).'
+    }
+    if (!isValidStudentName(cleanName)) {
+      fieldErrs.name = 'Enter a valid student name (letters, spaces, . \' - only).'
+    }
     const dobCheck = validateDobValue(formState.date_of_birth)
     if (!dobCheck.valid) {
-      setAddError(dobCheck.error)
+      fieldErrs.date_of_birth = dobCheck.error
+    }
+    if (formState.gender !== 'Male' && formState.gender !== 'Female') {
+      fieldErrs.gender = 'Please select Male or Female.'
+    }
+    if (!SECTION_REGEX.test(cleanSection)) {
+      fieldErrs.section = 'Select a valid section (A1–A6).'
+    }
+    if (formState.mobile_number.trim() && !MOBILE_REGEX.test(cleanMobile)) {
+      fieldErrs.mobile_number = 'Enter a valid 10-digit Indian mobile number starting with 6–9.'
+    }
+    if (formState.email.trim() && !EMAIL_REGEX.test(cleanEmail)) {
+      fieldErrs.email = 'Enter a valid email address.'
+    }
+    if (formState.cgpa !== '' && !isValidCgpa(formState.cgpa)) {
+      fieldErrs.cgpa = 'CGPA must be between 0.00 and 10.00 (up to 2 decimals).'
+    }
+
+    setAddFieldErrors(fieldErrs)
+    if (Object.keys(fieldErrs).length > 0) {
+      setAddError(Object.values(fieldErrs)[0])
       return
     }
     setAdding(true)
 
     try {
       const payload = {
-        registration_number: formState.registration_number.trim().toUpperCase(),
-        name: formState.name.trim(),
+        registration_number: cleanReg,
+        name: cleanName,
         date_of_birth: formState.date_of_birth.trim(),
         gender: formState.gender || null,
-        section: formState.section || null,
-        mobile_number: formState.mobile_number.trim() || null,
-        email: formState.email.trim() || null,
+        section: cleanSection || null,
+        mobile_number: cleanMobile || null,
+        email: cleanEmail || null,
         cgpa: formState.cgpa !== '' ? Number(formState.cgpa) : null,
       }
       const created = await api.addAdminStudent(payload)
       setAddSuccess(
         `Added ${created.name} (${created.registration_number}) successfully.`
       )
+      setAddFieldErrors({})
       setFormState({
         registration_number: '',
         name: '',
@@ -180,16 +229,21 @@ export default function AdminStudentsPage() {
               <input
                 type="text"
                 required
+                maxLength={10}
                 value={formState.registration_number}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setAddFieldErrors((prev) => ({ ...prev, registration_number: '' }))
                   setFormState({
                     ...formState,
-                    registration_number: e.target.value.toUpperCase(),
+                    registration_number: e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10),
                   })
-                }
+                }}
                 placeholder="24091A0501"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className={`w-full rounded-lg border px-3 py-2 text-sm ${addFieldErrors.registration_number ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`}
               />
+              {addFieldErrors.registration_number && (
+                <p className="mt-1 text-xs text-red-600">{addFieldErrors.registration_number}</p>
+              )}
             </div>
 
             <div>
@@ -200,12 +254,16 @@ export default function AdminStudentsPage() {
                 type="text"
                 required
                 value={formState.name}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setAddFieldErrors((prev) => ({ ...prev, name: '' }))
                   setFormState({ ...formState, name: e.target.value })
-                }
+                }}
                 placeholder="Student Name"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className={`w-full rounded-lg border px-3 py-2 text-sm ${addFieldErrors.name ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`}
               />
+              {addFieldErrors.name && (
+                <p className="mt-1 text-xs text-red-600">{addFieldErrors.name}</p>
+              )}
             </div>
 
             <div>
@@ -215,11 +273,13 @@ export default function AdminStudentsPage() {
                 label="Date of Birth *"
                 placeholder="DD/MM/YYYY"
                 value={formState.date_of_birth}
+                error={addFieldErrors.date_of_birth}
                 labelClassName="block text-xs font-semibold uppercase text-slate-600 mb-1"
                 className="w-full rounded-lg border border-slate-300 px-3 py-2 pr-9 text-sm"
-                onChange={(formattedDob) =>
+                onChange={(formattedDob) => {
+                  setAddFieldErrors((prev) => ({ ...prev, date_of_birth: '' }))
                   setFormState({ ...formState, date_of_birth: formattedDob })
-                }
+                }}
               />
             </div>
 
@@ -230,15 +290,19 @@ export default function AdminStudentsPage() {
               <select
                 required
                 value={formState.gender}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setAddFieldErrors((prev) => ({ ...prev, gender: '' }))
                   setFormState({ ...formState, gender: e.target.value })
-                }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                }}
+                className={`w-full rounded-lg border px-3 py-2 text-sm ${addFieldErrors.gender ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`}
               >
                 <option value="">Select gender</option>
                 <option value="Male">Male</option>
                 <option value="Female">Female</option>
               </select>
+              {addFieldErrors.gender && (
+                <p className="mt-1 text-xs text-red-600">{addFieldErrors.gender}</p>
+              )}
             </div>
 
             <div>
@@ -248,10 +312,11 @@ export default function AdminStudentsPage() {
               <select
                 required
                 value={formState.section}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setAddFieldErrors((prev) => ({ ...prev, section: '' }))
                   setFormState({ ...formState, section: e.target.value })
-                }
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                }}
+                className={`w-full rounded-lg border px-3 py-2 text-sm ${addFieldErrors.section ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`}
               >
                 <option value="">Select Section (A1–A6)</option>
                 {ALL_SECTIONS.map((s) => (
@@ -260,6 +325,9 @@ export default function AdminStudentsPage() {
                   </option>
                 ))}
               </select>
+              {addFieldErrors.section && (
+                <p className="mt-1 text-xs text-red-600">{addFieldErrors.section}</p>
+              )}
             </div>
 
             <div>
@@ -267,14 +335,22 @@ export default function AdminStudentsPage() {
                 Mobile (Optional)
               </label>
               <input
-                type="text"
+                type="tel"
+                maxLength={14}
                 value={formState.mobile_number}
-                onChange={(e) =>
-                  setFormState({ ...formState, mobile_number: e.target.value })
-                }
+                onChange={(e) => {
+                  setAddFieldErrors((prev) => ({ ...prev, mobile_number: '' }))
+                  setFormState({
+                    ...formState,
+                    mobile_number: normalizeMobile(e.target.value).replace(/[^\d]/g, '').slice(0, 10),
+                  })
+                }}
                 placeholder="10-digit mobile"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className={`w-full rounded-lg border px-3 py-2 text-sm ${addFieldErrors.mobile_number ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`}
               />
+              {addFieldErrors.mobile_number && (
+                <p className="mt-1 text-xs text-red-600">{addFieldErrors.mobile_number}</p>
+              )}
             </div>
 
             <div>
@@ -284,12 +360,21 @@ export default function AdminStudentsPage() {
               <input
                 type="email"
                 value={formState.email}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setAddFieldErrors((prev) => ({ ...prev, email: '' }))
                   setFormState({ ...formState, email: e.target.value })
-                }
+                }}
+                onBlur={() => {
+                  if (formState.email) {
+                    setFormState((prev) => ({ ...prev, email: normalizeEmail(prev.email) }))
+                  }
+                }}
                 placeholder="student@college.edu"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className={`w-full rounded-lg border px-3 py-2 text-sm ${addFieldErrors.email ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`}
               />
+              {addFieldErrors.email && (
+                <p className="mt-1 text-xs text-red-600">{addFieldErrors.email}</p>
+              )}
             </div>
 
             <div>
@@ -302,12 +387,16 @@ export default function AdminStudentsPage() {
                 min="0"
                 max="10"
                 value={formState.cgpa}
-                onChange={(e) =>
+                onChange={(e) => {
+                  setAddFieldErrors((prev) => ({ ...prev, cgpa: '' }))
                   setFormState({ ...formState, cgpa: e.target.value })
-                }
+                }}
                 placeholder="8.50"
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                className={`w-full rounded-lg border px-3 py-2 text-sm ${addFieldErrors.cgpa ? 'border-red-400 bg-red-50/40' : 'border-slate-300'}`}
               />
+              {addFieldErrors.cgpa && (
+                <p className="mt-1 text-xs text-red-600">{addFieldErrors.cgpa}</p>
+              )}
             </div>
           </div>
 

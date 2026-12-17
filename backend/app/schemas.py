@@ -17,8 +17,10 @@ from app.services.validation import (
     VALID_GENDERS,
     VALID_SECTIONS,
     build_terms_confirmation_text,
+    is_valid_email,
     is_valid_github_profile_url,
     is_valid_linkedin_profile_url,
+    is_valid_student_name,
     normalize_email,
     normalize_github_url,
     normalize_linkedin_url,
@@ -40,7 +42,7 @@ class StudentLoginRequest(BaseModel):
         reg = normalize_reg_no(v)
         if not REG_NO_REGEX.match(reg):
             raise ValueError(
-                "Registration number must be 4-32 alphanumeric characters."
+                "Enter a valid 10-character registration number (e.g., 24091A0501)."
             )
         return reg
 
@@ -90,7 +92,7 @@ class VerifyMemberRequest(BaseModel):
         reg = normalize_reg_no(v)
         if not REG_NO_REGEX.match(reg):
             raise ValueError(
-                "Registration number must be 4-32 alphanumeric characters."
+                "Enter a valid 10-character registration number (e.g., 24091A0501)."
             )
         return reg
 
@@ -152,7 +154,13 @@ class TeamMemberInput(BaseModel):
         if v is None:
             return None
         name = normalize_name(v)
-        return name or None
+        if not name:
+            return None
+        if not is_valid_student_name(name):
+            raise ValueError(
+                "Student name must contain valid alphabetic characters (letters, spaces, ., ', -)."
+            )
+        return name
 
     @field_validator("registration_number")
     @classmethod
@@ -160,7 +168,7 @@ class TeamMemberInput(BaseModel):
         reg = normalize_reg_no(v)
         if not REG_NO_REGEX.match(reg):
             raise ValueError(
-                "Registration number must be 4-32 alphanumeric characters."
+                "Enter a valid 10-character registration number (e.g., 24091A0501)."
             )
         return reg
 
@@ -186,7 +194,10 @@ class TeamMemberInput(BaseModel):
     @field_validator("email")
     @classmethod
     def lower_email(cls, v: EmailStr) -> str:
-        return normalize_email(str(v))
+        cleaned = normalize_email(str(v))
+        if not is_valid_email(cleaned):
+            raise ValueError("Enter a valid email address.")
+        return cleaned
 
     @field_validator("cgpa")
     @classmethod
@@ -412,14 +423,19 @@ class AdminStudentCreateRequest(BaseModel):
         reg = normalize_reg_no(v)
         if not REG_NO_REGEX.match(reg):
             raise ValueError(
-                "Registration number must be 4-32 alphanumeric characters."
+                "Enter a valid 10-character registration number (e.g., 24091A0501)."
             )
         return reg
 
     @field_validator("name")
     @classmethod
     def clean_name(cls, v: str) -> str:
-        return normalize_name(v)
+        name = normalize_name(v)
+        if not is_valid_student_name(name):
+            raise ValueError(
+                "Student name must contain valid alphabetic characters (letters, spaces, ., ', -)."
+            )
+        return name
 
     @field_validator("date_of_birth")
     @classmethod
@@ -436,7 +452,9 @@ class AdminStudentCreateRequest(BaseModel):
             return None
         cleaned = normalize_mobile(v)
         if not MOBILE_REGEX.match(cleaned):
-            raise ValueError("Mobile number must be exactly 10 digits.")
+            raise ValueError(
+                "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9."
+            )
         return cleaned
 
     @field_validator("email")
@@ -445,7 +463,11 @@ class AdminStudentCreateRequest(BaseModel):
         if v is None:
             return None
         cleaned = normalize_email(str(v))
-        return cleaned or None
+        if not cleaned:
+            return None
+        if not is_valid_email(cleaned):
+            raise ValueError("Enter a valid email address.")
+        return cleaned
 
     @field_validator("cgpa")
     @classmethod

@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { GraduationCap, Loader2, UserCheck, ArrowRight } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
-import { validateDobValue } from '../../services/validation'
+import { REG_NO_REGEX, normalizeRegNo, validateDobValue } from '../../services/validation'
 import AlertBanner from '../../components/AlertBanner'
 import DobInput from '../../components/DobInput'
 
@@ -39,9 +39,13 @@ export default function StudentLoginPage() {
     setError('')
     setDobError('')
 
-    const reg = registrationNumber.trim().toUpperCase()
+    const reg = normalizeRegNo(registrationNumber)
     if (!reg || !password) {
       setError('Please enter both your College Registration Number and Date of Birth.')
+      return
+    }
+    if (!REG_NO_REGEX.test(reg)) {
+      setError('Enter a valid 10-character registration number (e.g., 24091A0501).')
       return
     }
 

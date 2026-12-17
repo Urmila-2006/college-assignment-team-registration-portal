@@ -51,13 +51,15 @@ export function buildTermsConfirmationText(teamSize) {
   return parts.join(' ')
 }
 
-export const REG_NO_REGEX = /^[A-Z0-9]{4,32}$/
-export const DOB_REGEX = /^(0[1-9]|[12][0-9]|3[01])\/(0[1-9]|1[0-2])\/(\d{4})$/
-export const MOBILE_REGEX = /^[6-9]\d{9}$/
-export const EMAIL_REGEX =
-  /^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/
+export const REG_NO_REGEX = /^[0-9]{5}[A-Z0-9]{5}$/
+export const NAME_REGEX = /^[A-Za-z][A-Za-z .'-]{0,99}$/
+export const DOB_REGEX = /^(0[1-9]|[12][0-9]|3[01])[/-](0[1-9]|1[0-2])[/-](\d{4})$/
+export const MOBILE_REGEX = /^[6-9][0-9]{9}$/
+export const EMAIL_REGEX = /^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/
+export const CGPA_REGEX = /^(?:10(?:\.0{1,2})?|[0-9](?:\.[0-9]{1,2})?)$/
+export const SECTION_REGEX = /^(A1|A2|A3|A4|A5|A6)$/
 export const GITHUB_REGEX =
-  /^https?:\/\/(www\.)?github\.com\/[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/?$/
+  /^https:\/\/(?:www\.)?github\.com\/[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}\/?$/
 export const GITHUB_RESERVED_USERNAMES = new Set([
   'about',
   'collections',
@@ -86,7 +88,7 @@ export const GITHUB_RESERVED_USERNAMES = new Set([
   'trending',
 ])
 export const LINKEDIN_REGEX =
-  /^https?:\/\/([a-z]{2,3}\.)?linkedin\.com\/in\/[A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9]\/?$/
+  /^https:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/[A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9]\/?$/
 
 export function getGroupForSection(section) {
   const sec = String(section || '').trim().toUpperCase()
@@ -128,7 +130,7 @@ export function normalizeGithubUrl(value) {
   const raw = String(value || '').trim().split(/[?#]/)[0].replace(/\/+$/, '')
   if (!raw) return ''
   const match = raw.match(
-    /^https?:\/\/(?:www\.)?github\.com\/([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})$/i
+    /^https:\/\/(?:www\.)?github\.com\/([A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38})$/i
   )
   return match ? `https://github.com/${match[1].toLowerCase()}` : raw
 }
@@ -144,7 +146,7 @@ export function normalizeLinkedinUrl(value) {
   const raw = String(value || '').trim().split(/[?#]/)[0].replace(/\/+$/, '')
   if (!raw) return ''
   const match = raw.match(
-    /^https?:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/([A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9])$/i
+    /^https:\/\/(?:[a-z]{2,3}\.)?linkedin\.com\/in\/([A-Za-z0-9][A-Za-z0-9\-_%]{1,98}[A-Za-z0-9])$/i
   )
   return match
     ? `https://www.linkedin.com/in/${match[1].toLowerCase()}`
@@ -154,6 +156,18 @@ export function normalizeLinkedinUrl(value) {
 export function isValidLinkedinUrl(value) {
   const raw = String(value || '').trim().split(/[?#]/)[0].replace(/\/+$/, '')
   return LINKEDIN_REGEX.test(raw)
+}
+
+export function isValidCgpa(value) {
+  const raw = String(value ?? '').trim()
+  if (!raw || !CGPA_REGEX.test(raw)) return false
+  const num = Number(raw)
+  return !Number.isNaN(num) && num >= 0 && num <= 10
+}
+
+export function isValidStudentName(value) {
+  const cleaned = normalizeName(value)
+  return cleaned.length >= 2 && NAME_REGEX.test(cleaned)
 }
 
 export function emptyMemberDraft() {
@@ -187,13 +201,14 @@ export function validateMemberField(member) {
   const linkedin = String(member.linkedin_url || '').trim()
 
   if (!REG_NO_REGEX.test(regNo)) {
-    errors.registration_number = 'Registration number must be 4–32 alphanumeric characters.'
+    errors.registration_number =
+      'Enter a valid 10-character registration number (e.g., 24091A0501).'
   } else if (!member.verified) {
     errors.registration_number =
       member.verifyError ||
       'Enter a valid unregistered III CSE registration number to fetch student details.'
   }
-  if (name.length < 2) {
+  if (name.length < 2 || (!member.verified && !NAME_REGEX.test(name))) {
     errors.student_name = 'Student name is auto-filled from a valid registration number.'
   }
   if (member.gender !== 'Male' && member.gender !== 'Female') {
@@ -212,13 +227,14 @@ export function validateMemberField(member) {
   if (
     member.cgpa === '' ||
     member.cgpa === null ||
+    !isValidCgpa(member.cgpa) ||
     Number.isNaN(cgpaNum) ||
     cgpaNum < 0 ||
     cgpaNum > 10
   ) {
-    errors.cgpa = 'CGPA must be between 0.00 and 10.00.'
+    errors.cgpa = 'CGPA must be a valid score from 0.00 to 10.00 (up to 2 decimals).'
   }
-  if (!ALL_SECTIONS.includes(section)) {
+  if (!SECTION_REGEX.test(section)) {
     errors.section = 'Select a section (A1–A6).'
   }
   if (!isValidGithubUrl(github)) {

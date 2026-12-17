@@ -1059,4 +1059,148 @@ def test_phase6_server_start_stop_control_and_security(isolated_env):
         assert final_status["audit_logs"][0]["action"] == "START"
 
 
+def test_phase7_regex_validation_and_excel_upload_checks(isolated_env):
+    client, SessionLocal = isolated_env
+    student_token = _student_login(client, "24091A0501", "15-08-2006")
+    admin_token = _admin_login(client)
+
+    # 1. Invalid HTNO in login / verify / team submission is rejected
+    bad_login = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "ABC123", "password": "15-08-2006"},
+    )
+    assert bad_login.status_code == 422
+
+    bad_verify = client.post(
+        "/api/teams/verify-member",
+        headers={"Authorization": f"Bearer {student_token}"},
+        json={"registration_number": "INVALID_HTNO"},
+    )
+    assert bad_verify.status_code == 422
+
+    # 2. Invalid email, mobile, CGPA, HTTP (non-HTTPS) GitHub/LinkedIn, invalid section rejected with zero DB partial writes
+    invalid_team_cases = [
+        ("invalid email", {"email": "not-an-email"}),
+        ("invalid mobile", {"mobile_number": "1234567890"}),
+        ("invalid cgpa > 10", {"cgpa": "10.50"}),
+        ("invalid http github", {"github_url": "http://github.com/aone"}),
+        ("github repo link", {"github_url": "https://github.com/aone/my-repo"}),
+        ("invalid http linkedin", {"linkedin_url": "http://www.linkedin.com/in/aone"}),
+        ("invalid linkedin path", {"linkedin_url": "https://www.linkedin.com/company/org"}),
+        ("invalid section", {"section": "Z9"}),
+        ("invalid name symbols", {"student_name": "Bad@Name123"}),
+    ]
+    for label, override in invalid_team_cases:
+        leader = _member_payload(
+            "24091A0501",
+            "Leader One",
+            "Male",
+            "A1",
+            "a@college.edu",
+            "9876543210",
+            "aone",
+        )
+        leader.update(override)
+        resp = client.post(
+            "/api/teams/submit",
+            headers={"Authorization": f"Bearer {student_token}"},
+            json={
+                "team_size": 2,
+                "terms_accepted": True,
+                "terms_version": TERMS_VERSION,
+                "confirmation_text": build_terms_confirmation_text(2),
+                "members": [
+                    leader,
+                    _member_payload(
+                        "24091A0502",
+                        "Member Two",
+                        "Female",
+                        "A2",
+                        "b@college.edu",
+                        "9876543211",
+                        "btwo",
+                    ),
+                ],
+            },
+        )
+        assert resp.status_code == 422, f"Expected 422 for {label}, got {resp.status_code}: {resp.text}"
+
+    # Verify zero partial team saves occurred
+    with SessionLocal() as db:
+        from app.models import Team, TeamMember
+        assert db.query(Team).count() == 0
+        assert db.query(TeamMember).count() == 0
+
+    # 3. Admin Add Student enforces HTNO, Student Name, DOB calendar, Section, Mobile, Email, CGPA
+    bad_admin_add = client.post(
+        "/api/admin/students",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "registration_number": "BAD123",
+            "name": "Valid Name",
+            "date_of_birth": "15/08/2006",
+            "gender": "Male",
+            "section": "A1",
+        },
+    )
+    assert bad_admin_add.status_code == 422
+
+    bad_admin_name = client.post(
+        "/api/admin/students",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "registration_number": "25095A0501",
+            "name": "123Invalid",
+            "date_of_birth": "15/08/2006",
+            "gender": "Male",
+            "section": "A1",
+        },
+    )
+    assert bad_admin_name.status_code == 422
+
+    good_admin_add = client.post(
+        "/api/admin/students",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "registration_number": "25095A0501",
+            "name": "M. Sai Kumar O'Connor",
+            "date_of_birth": "15/08/2006",
+            "gender": "Male",
+            "section": "A3",
+            "mobile_number": "9123456780",
+            "email": "Saikumar@College.edu",
+            "cgpa": "8.75",
+        },
+    )
+    assert good_admin_add.status_code == 201, good_admin_add.text
+    with SessionLocal() as db:
+        from app.models import Student
+        created_student = db.query(Student).filter(Student.registration_number == "25095A0501").one()
+        assert created_student.email == "saikumar@college.edu"
+        assert created_student.mobile_number == "9123456780"
+
+    # 4. Excel / CSV upload row-wise validation rejects invalid rows and preserves valid rows
+    csv_content = (
+        "HTNO,Name,Gender,DoB,Section,Email,Mobile Number,CGPA\n"
+        "24091A0598,Valid Upload Student,Female,12-03-2006,A4,validup@college.edu,9111222333,9.10\n"
+        "BADHTNO,Bad Reg Student,Male,12-03-2006,A1,bad1@college.edu,9111222334,8.00\n"
+        "24091A0599,Bad@Name!,Male,12-03-2006,A1,bad2@college.edu,9111222335,8.00\n"
+        "24091A0597,Bad Email Student,Male,12-03-2006,A1,notanemail,9111222336,8.00\n"
+        "24091A0596,Bad Mobile Student,Male,12-03-2006,A1,bad4@college.edu,1234567890,8.00\n"
+        "24091A0595,Bad Section Student,Male,12-03-2006,Z1,bad5@college.edu,9111222337,8.00\n"
+    ).encode("utf-8")
+    upload_resp = client.post(
+        "/api/admin/students/upload",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        files={"file": ("students_check.csv", csv_content, "text/csv")},
+    )
+    assert upload_resp.status_code == 200, upload_resp.text
+    up_data = upload_resp.json()
+    assert up_data["total_rows"] == 6
+    assert up_data["imported_count"] == 1
+    assert up_data["invalid_count"] == 5
+    assert len(up_data["errors"]) == 5
+
+
+
 

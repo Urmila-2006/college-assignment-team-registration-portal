@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, Crown, Loader2 } from 'lucide-react'
+import { AlertCircle, Crown, Loader2 } from 'lucide-react'
 import { api } from '../services/api'
 import {
   DUPLICATE_EMAIL_MESSAGE,
@@ -7,6 +7,9 @@ import {
   EMAIL_REGEX,
   MOBILE_REGEX,
   REG_NO_REGEX,
+  isValidCgpa,
+  isValidGithubUrl,
+  isValidLinkedinUrl,
   normalizeEmail,
   normalizeMobile,
   normalizeRegNo,
@@ -21,6 +24,7 @@ export default function StudentDetailFormCard({
 }) {
   const isLeader = index === 0
   const [verifying, setVerifying] = useState(false)
+  const [touched, setTouched] = useState({})
   const latestLookupRef = useRef('')
   const lastCompletedRegRef = useRef(
     isLeader ? normalizeRegNo(member.registration_number) : ''
@@ -29,9 +33,39 @@ export default function StudentDetailFormCard({
   const regNo = normalizeRegNo(member.registration_number)
   const cleanEmail = normalizeEmail(member.email)
   const cleanMobile = normalizeMobile(member.mobile_number)
+  const inlineErrors = {
+    email:
+      touched.email && member.email && !EMAIL_REGEX.test(cleanEmail)
+        ? 'Enter a valid email address.'
+        : '',
+    mobile_number:
+      touched.mobile_number && member.mobile_number && !MOBILE_REGEX.test(cleanMobile)
+        ? 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.'
+        : '',
+    cgpa:
+      touched.cgpa && member.cgpa !== '' && member.cgpa !== null && !isValidCgpa(member.cgpa)
+        ? 'CGPA must be a valid score from 0.00 to 10.00 (up to 2 decimals).'
+        : '',
+    github_url:
+      touched.github_url && member.github_url && !isValidGithubUrl(member.github_url)
+        ? 'Enter a valid HTTPS GitHub profile URL (e.g., https://github.com/username).'
+        : '',
+    linkedin_url:
+      touched.linkedin_url && member.linkedin_url && !isValidLinkedinUrl(member.linkedin_url)
+        ? 'Enter a valid HTTPS LinkedIn profile URL (e.g., https://www.linkedin.com/in/username/).'
+        : '',
+  }
   const displayVerifyError = member.verifyError || ''
-  const displayEmailError = member.contactErrors?.email || errors.email || ''
-  const displayMobileError = member.contactErrors?.mobile_number || errors.mobile_number || ''
+  const displayEmailError =
+    member.contactErrors?.email || inlineErrors.email || errors.email || ''
+  const displayMobileError =
+    member.contactErrors?.mobile_number ||
+    inlineErrors.mobile_number ||
+    errors.mobile_number ||
+    ''
+  const displayCgpaError = inlineErrors.cgpa || errors.cgpa || ''
+  const displayGithubError = inlineErrors.github_url || errors.github_url || ''
+  const displayLinkedinError = inlineErrors.linkedin_url || errors.linkedin_url || ''
 
   const otherRegs = allMembers
     .filter((_, idx) => idx !== index)
@@ -89,8 +123,8 @@ export default function StudentDetailFormCard({
           verified: false,
           verifyMessage: '',
           verifyError:
-            cleanReg.length >= 4
-              ? 'Registration number must be 4–32 alphanumeric characters.'
+            cleanReg.length > 0
+              ? 'Enter a valid 10-character registration number (e.g., 24091A0501).'
               : '',
         })
         return
@@ -203,7 +237,20 @@ export default function StudentDetailFormCard({
       return
     }
 
-    if (!REG_NO_REGEX.test(regNo)) return
+    if (!REG_NO_REGEX.test(regNo)) {
+      if (regNo.length >= 10) {
+        onChange(index, {
+          student_name: '',
+          gender: '',
+          section: '',
+          verified: false,
+          verifyMessage: '',
+          verifyError:
+            'Enter a valid 10-character registration number (e.g., 24091A0501).',
+        })
+      }
+      return
+    }
 
     if (
       lastCompletedRegRef.current === regNo &&
@@ -283,7 +330,10 @@ export default function StudentDetailFormCard({
         : errors[field] ||
           (field === 'registration_number' && displayVerifyError) ||
           (field === 'email' && displayEmailError) ||
-          (field === 'mobile_number' && displayMobileError)
+          (field === 'mobile_number' && displayMobileError) ||
+          (field === 'cgpa' && displayCgpaError) ||
+          (field === 'github_url' && displayGithubError) ||
+          (field === 'linkedin_url' && displayLinkedinError)
         ? 'border-red-400 bg-red-50/40 focus:ring-red-200'
         : 'border-slate-300 bg-white text-[#010D47] focus:border-[#010D47] focus:ring-[#00FFFF]/30'
     }`
@@ -332,11 +382,15 @@ export default function StudentDetailFormCard({
               value={member.registration_number}
               readOnly={isLeader}
               disabled={isLeader}
+              maxLength={10}
               onChange={(e) =>
-                handleField('registration_number', e.target.value.toUpperCase())
+                handleField(
+                  'registration_number',
+                  e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10)
+                )
               }
               onBlur={() => {
-                if (!isLeader && REG_NO_REGEX.test(regNo)) {
+                if (!isLeader && regNo) {
                   runLookup(regNo)
                 }
               }}
@@ -363,7 +417,7 @@ export default function StudentDetailFormCard({
               value={member.student_name}
               readOnly
               disabled
-              placeholder="Auto-filled from student database"
+              placeholder="Student Name"
               className={inputClass('student_name', true)}
             />
             {errors.student_name && (
@@ -431,13 +485,6 @@ export default function StudentDetailFormCard({
           </div>
         )}
 
-        {!displayVerifyError && member.verified && member.verifyMessage && !isLeader && (
-          <div className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-800">
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{member.verifyMessage}</span>
-          </div>
-        )}
-
         {/* Contact & Academic Row */}
         <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
           <div>
@@ -453,6 +500,7 @@ export default function StudentDetailFormCard({
               value={member.email}
               onChange={(e) => handleField('email', e.target.value)}
               onBlur={() => {
+                setTouched((prev) => ({ ...prev, email: true }))
                 if (member.email && member.email !== normalizeEmail(member.email)) {
                   handleField('email', normalizeEmail(member.email))
                 }
@@ -485,6 +533,7 @@ export default function StudentDetailFormCard({
                   normalizeMobile(e.target.value).replace(/[^\d]/g, '').slice(0, 10)
                 )
               }
+              onBlur={() => setTouched((prev) => ({ ...prev, mobile_number: true }))}
               placeholder="10-digit Indian mobile (6–9...)"
               className={inputClass('mobile_number')}
             />
@@ -510,11 +559,12 @@ export default function StudentDetailFormCard({
               max="10"
               value={member.cgpa}
               onChange={(e) => handleField('cgpa', e.target.value)}
+              onBlur={() => setTouched((prev) => ({ ...prev, cgpa: true }))}
               placeholder="8.50"
               className={inputClass('cgpa')}
             />
-            {errors.cgpa && (
-              <p className="mt-1 text-xs text-red-600">{errors.cgpa}</p>
+            {displayCgpaError && (
+              <p role="alert" className="mt-1 text-xs text-red-600">{displayCgpaError}</p>
             )}
           </div>
         </div>
@@ -533,11 +583,12 @@ export default function StudentDetailFormCard({
               type="url"
               value={member.github_url}
               onChange={(e) => handleField('github_url', e.target.value)}
+              onBlur={() => setTouched((prev) => ({ ...prev, github_url: true }))}
               placeholder="https://github.com/username"
               className={inputClass('github_url')}
             />
-            {errors.github_url && (
-              <p className="mt-1 text-xs text-red-600">{errors.github_url}</p>
+            {displayGithubError && (
+              <p role="alert" className="mt-1 text-xs text-red-600">{displayGithubError}</p>
             )}
           </div>
 
@@ -553,11 +604,12 @@ export default function StudentDetailFormCard({
               type="url"
               value={member.linkedin_url}
               onChange={(e) => handleField('linkedin_url', e.target.value)}
+              onBlur={() => setTouched((prev) => ({ ...prev, linkedin_url: true }))}
               placeholder="https://www.linkedin.com/in/username/"
               className={inputClass('linkedin_url')}
             />
-            {errors.linkedin_url && (
-              <p className="mt-1 text-xs text-red-600">{errors.linkedin_url}</p>
+            {displayLinkedinError && (
+              <p role="alert" className="mt-1 text-xs text-red-600">{displayLinkedinError}</p>
             )}
           </div>
         </div>

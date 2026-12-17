@@ -13,6 +13,7 @@ import {
   Users,
 } from 'lucide-react'
 import { api } from '../../services/api'
+import { EMAIL_REGEX, normalizeEmail } from '../../services/validation'
 import { AdminDashboardSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
@@ -78,10 +79,17 @@ export default function AdminDashboardPage() {
 
   const handleTestSmtp = async (e) => {
     if (e) e.preventDefault()
+    const trimmed = normalizeEmail(testEmailAddress)
+    if (testEmailAddress.trim() && !EMAIL_REGEX.test(trimmed)) {
+      setSmtpFeedback({
+        ok: false,
+        message: 'Enter a valid recipient email address (e.g., name@domain.com).',
+      })
+      return
+    }
     setTestingSmtp(true)
     setSmtpFeedback(null)
     try {
-      const trimmed = testEmailAddress.trim()
       const res = await api.testAdminSmtp(trimmed || null)
       setSmtpFeedback({ ok: res.ok, message: res.message })
     } catch (err) {

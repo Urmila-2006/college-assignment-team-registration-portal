@@ -23,9 +23,12 @@ from app.services.validation import (
     DUPLICATE_MOBILE_MESSAGE,
     MOBILE_REGEX,
     REG_NO_REGEX,
+    SECTION_REGEX,
     VALID_GENDERS,
     VALID_SECTIONS,
     format_dob_ddmmyyyy,
+    is_valid_email,
+    is_valid_student_name,
     normalize_email,
     normalize_mobile,
     normalize_name,
@@ -367,7 +370,7 @@ def import_students_from_file(
         try:
             reg_no = normalize_reg_no(raw_reg)
             if not REG_NO_REGEX.match(reg_no):
-                raise ValueError("Invalid registration number format.")
+                raise ValueError("Invalid registration number format (expected e.g., 24091A0501).")
 
             if reg_no in seen_in_file:
                 duplicate_count += 1
@@ -375,8 +378,8 @@ def import_students_from_file(
                 continue
 
             name = normalize_name(raw_name)
-            if len(name) < 2:
-                raise ValueError("Student name must be at least 2 characters.")
+            if not is_valid_student_name(name):
+                raise ValueError("Student name must contain 2-100 valid alphabetic characters.")
             if raw_dob is None or str(raw_dob).strip() == "":
                 raise ValueError("Date of birth is required.")
             dob = parse_flexible_dob(raw_dob)
@@ -389,7 +392,7 @@ def import_students_from_file(
 
             section_raw = str(row.get("section") or "").strip().upper()
             section = section_raw if section_raw else None
-            if section is not None and section not in VALID_SECTIONS:
+            if section is not None and not SECTION_REGEX.match(section):
                 raise ValueError("Section must be A1-A6.")
 
             explicit_group = _normalize_group_value(row.get("group_name"))
@@ -413,7 +416,7 @@ def import_students_from_file(
                 mobile_number = cleaned_mobile
 
             email_raw = normalize_email(row.get("email")) or None
-            if email_raw and "@" not in email_raw:
+            if email_raw and not is_valid_email(email_raw):
                 raise ValueError("Invalid email address.")
             if email_raw:
                 owner_reg = email_owners.get(email_raw)
