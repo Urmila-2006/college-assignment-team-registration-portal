@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { GraduationCap, UserCheck, ArrowRight } from 'lucide-react'
+import { GraduationCap, Loader2, UserCheck, ArrowRight } from 'lucide-react'
 import { useAuth } from '../../context/AuthContext'
 import { validateDobValue } from '../../services/validation'
 import AlertBanner from '../../components/AlertBanner'
@@ -29,6 +29,7 @@ export default function StudentLoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault()
+    if (submitting) return
     setError('')
     setDobError('')
 
@@ -158,10 +159,20 @@ export default function StudentLoginPage() {
             <button
               type="submit"
               disabled={submitting}
-              className="w-full btn-primary py-3 text-sm"
+              aria-busy={submitting}
+              className="w-full btn-primary py-3 text-sm disabled:opacity-75 disabled:cursor-not-allowed"
             >
-              {submitting ? 'Signing in...' : 'Sign In to Portal'}
-              <ArrowRight className="h-4 w-4" />
+              {submitting ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Signing in...
+                </>
+              ) : (
+                <>
+                  Sign In to Portal
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
             </button>
           </form>
 

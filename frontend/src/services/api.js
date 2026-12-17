@@ -160,7 +160,7 @@ async function request(path, options = {}) {
     if (res.status === 401) {
       handleUnauthorizedResponse(path)
     }
-    let message = `Request failed (${res.status})`
+    let message = ''
     let data = null
     try {
       data = await res.json()
@@ -175,10 +175,26 @@ async function request(path, options = {}) {
             return loc ? `${loc}: ${item.msg}` : item.msg
           })
           .join(' | ')
+      } else if (typeof data?.message === 'string' && data.message.trim()) {
+        message = data.message.trim()
       }
     } catch {
-      // keep fallback message
+      // non-JSON response body
     }
+
+    if (
+      res.status === 502 ||
+      res.status === 503 ||
+      res.status === 504 ||
+      (res.status === 404 && /application not found/i.test(message))
+    ) {
+      message =
+        data?.detail ||
+        'Backend server is currently unavailable or offline. Please check that the Railway backend service is running and try again.'
+    } else if (!message) {
+      message = `Request failed (${res.status}). Please try again.`
+    }
+
     throw new ApiError(message, res.status, data)
   }
 

@@ -608,3 +608,62 @@ def test_phase3_admin_stats_without_team_distribution(isolated_env):
     )
     assert dup_admin_add.status_code == 409
     assert dup_admin_add.json()["detail"] == DUPLICATE_EMAIL_MESSAGE
+
+
+def test_phase5_student_login_and_cors(isolated_env):
+    client, _ = isolated_env
+
+    # 1. Preflight OPTIONS for deployed Railway frontend returns HTTP 204 with CORS headers
+    preflight = client.options(
+        "/api/auth/student/login",
+        headers={
+            "Origin": "https://rgmcseassignment.up.railway.app",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "content-type,authorization",
+        },
+    )
+    assert preflight.status_code == 204
+    assert (
+        preflight.headers.get("access-control-allow-origin")
+        == "https://rgmcseassignment.up.railway.app"
+    )
+
+    # 2. Invalid registration number returns 401 credential error
+    bad_reg = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A9999", "password": "15/08/2006"},
+    )
+    assert bad_reg.status_code == 401
+    assert bad_reg.json()["detail"] == "Invalid registration number or date of birth."
+
+    # 3. Wrong DOB returns 401 credential error
+    bad_dob = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A0501", "password": "01/01/2000"},
+    )
+    assert bad_dob.status_code == 401
+    assert bad_dob.json()["detail"] == "Invalid registration number or date of birth."
+
+    # 4. Valid registration number + DD/MM/YYYY DOB succeeds and returns token + user info
+    ok_login = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091a0501", "password": "15/08/2006"},
+        headers={"Origin": "https://rgmcseassignment.up.railway.app"},
+    )
+    assert ok_login.status_code == 200, ok_login.text
+    assert (
+        ok_login.headers.get("access-control-allow-origin")
+        == "https://rgmcseassignment.up.railway.app"
+    )
+    login_data = ok_login.json()
+    token = login_data["access_token"]
+    assert login_data["user"]["role"] == "student"
+    assert login_data["user"]["identifier"] == "24091A0501"
+    assert login_data["user"]["has_submitted_team"] is False
+
+    # 5. Session refresh (/api/auth/me) works with Bearer token
+    me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200
+    assert me.json()["role"] == "student"
+    assert me.json()["identifier"] == "24091A0501"
+

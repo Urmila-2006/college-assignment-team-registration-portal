@@ -185,8 +185,12 @@ class Settings(BaseSettings):
 
         if self.is_production:
             raw_items.append("https://rgmcseassignment.up.railway.app")
-        elif not raw_items:
-            raw_items.extend(["http://localhost:5173", "http://127.0.0.1:5173"])
+        else:
+            raw_items.extend([
+                "http://localhost:5173",
+                "http://127.0.0.1:5173",
+                "https://rgmcseassignment.up.railway.app",
+            ])
 
         seen: list[str] = []
         for item in raw_items:
