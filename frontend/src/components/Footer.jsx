@@ -8,7 +8,7 @@ export default function Footer() {
       <div className="mx-auto flex max-w-7xl flex-col items-center justify-between gap-3 px-4 text-xs sm:flex-row sm:px-6 lg:px-8">
         <div className="text-center sm:text-left">
           <p className="font-bold text-white text-sm">
-            College Team Registration &amp; Management Portal
+            Assignment Team Registration
           </p>
           <p className="text-xs text-[#00FFFF] mt-0.5">
             Department of Computer Science &amp; Engineering
@@ -28,7 +28,7 @@ export default function Footer() {
             </a>
           ) : (
             <p className="text-[11px] text-slate-300">
-              Official Academic Project Portal
+              Assignment Team Registration
             </p>
           )}
         </div>

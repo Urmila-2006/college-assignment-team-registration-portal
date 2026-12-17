@@ -67,7 +67,7 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="College Team Registration Portal API",
+    title="Assignment Team Registration API",
     version="1.0.0",
     description="Production API for college student team registration, validation, locking, and Excel reporting.",
     docs_url="/docs" if settings.ENABLE_API_DOCS else None,
@@ -110,7 +110,7 @@ app.include_router(admin.router)
 @app.get("/")
 def service_root():
     return {
-        "service": "College Team Registration Portal API",
+        "service": "Assignment Team Registration API",
         "status": "ok",
         "health": "/health",
     }

@@ -81,10 +81,10 @@ export default function Navbar() {
           <BrandLogos />
           <div className="min-w-0">
             <p className="truncate text-sm font-extrabold tracking-tight text-white sm:text-base">
-              College Team Portal
+              Assignment Team Registration
             </p>
             <p className="hidden sm:block truncate text-xs text-[#00FFFF]/85">
-              Academic Project Team Registration
+              Department of Computer Science &amp; Engineering
             </p>
           </div>
         </Link>

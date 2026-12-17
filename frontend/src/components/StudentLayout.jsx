@@ -76,10 +76,10 @@ export default function StudentLayout() {
           {!collapsed && (
             <div className="mt-3">
               <div className="text-sm font-bold text-white leading-tight">
-                Student Registration
+                Assignment Team Registration
               </div>
               <div className="text-[11px] font-medium text-[#00FFFF] mt-0.5">
-                Academic Team Portal
+                Student Portal
               </div>
             </div>
           )}

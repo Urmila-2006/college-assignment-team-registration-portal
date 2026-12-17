@@ -389,11 +389,11 @@ async def async_test_smtp_connection(
     try:
         if target_email:
             msg = EmailMessage()
-            msg["Subject"] = "SMTP Test - College Team Registration Portal"
+            msg["Subject"] = "SMTP Test - Assignment Team Registration"
             msg["From"] = _resolve_from_header()
             msg["To"] = target_email
             msg.set_content(
-                "This is a test email from the College Team Registration Portal.\n\n"
+                "This is a test email from Assignment Team Registration.\n\n"
                 f"SMTP Host: {host}\nPort: {port}\nSTARTTLS: {use_tls}\nSSL: {use_ssl}\n\n"
                 "SMTP authentication and delivery are working."
             )

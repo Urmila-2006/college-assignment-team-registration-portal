@@ -121,10 +121,10 @@ export default function RulesPage() {
             </div>
           </div>
 
-          {/* Expected Outcomes: Three Equal-Width Cards */}
+          {/* Mandatory Rules: Three Equal-Width Cards */}
           <div>
             <p className="text-xs font-bold uppercase tracking-wide text-[#010D47] mb-2.5">
-              Expected Outcomes
+              Mandatory Rules
             </p>
             <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
               {EXPECTED_OUTCOMES.map((item) => (

@@ -141,10 +141,10 @@ export default function AdminLayout() {
         {!isCollapsed && (
           <div className="min-w-0">
             <p className="truncate text-sm font-extrabold tracking-tight text-white">
-              College Team Portal
+              Assignment Team Registration
             </p>
             <p className="truncate text-[11px] font-medium text-[#00FFFF]/85">
-              Academic Project Team Registration
+              Admin Portal
             </p>
           </div>
         )}
@@ -240,7 +240,7 @@ export default function AdminLayout() {
           <BrandLogos size="sm" />
           <div className="hidden xs:block min-w-0">
             <p className="truncate text-xs font-extrabold text-white">
-              College Team Portal
+              Assignment Team Registration
             </p>
             <p className="truncate text-[10px] text-[#00FFFF]">Admin</p>
           </div>

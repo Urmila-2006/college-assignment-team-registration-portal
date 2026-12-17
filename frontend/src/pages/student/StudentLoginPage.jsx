@@ -78,7 +78,7 @@ export default function StudentLoginPage() {
               Official College Academic Portal
             </div>
             <h1 className="text-3xl font-extrabold tracking-tight sm:text-4xl leading-tight text-white">
-              College Team Registration Portal
+              Assignment Team Registration
             </h1>
             <p className="mt-4 text-sm sm:text-base text-slate-200 leading-relaxed">
               Sign in with your pre-registered College Registration Number to
