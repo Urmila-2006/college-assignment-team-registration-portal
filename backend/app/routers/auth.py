@@ -16,6 +16,7 @@ from app.security import (
     create_access_token,
     verify_secret,
 )
+from app.services.server_management_service import ensure_student_portal_available
 from app.services.validation import DOB_REGEX, parse_dob_ddmmyyyy
 
 router = APIRouter(prefix="/api/auth", tags=["Authentication"])
@@ -43,6 +44,7 @@ def student_login(
     response: Response,
     db: Session = Depends(get_db),
 ):
+    ensure_student_portal_available(db)
     student = (
         db.query(Student)
         .filter(Student.registration_number == payload.registration_number)
@@ -166,6 +168,7 @@ def get_me(
     role = payload.get("role")
     sub = payload.get("sub")
     if role == "student":
+        ensure_student_portal_available(db)
         student = (
             db.query(Student).filter(Student.registration_number == sub).first()
         )

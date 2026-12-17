@@ -845,3 +845,218 @@ def test_phase5_student_management_sync_4_member_team(isolated_env):
     assert ws.cell(row=2, column=9).hyperlink.target == "https://github.com/mem1"
 
 
+def test_phase6_server_start_stop_control_and_security(isolated_env):
+    client, _ = isolated_env
+    maintenance_msg = (
+        "The Student Portal is currently unavailable. Please contact the administrator or try again later."
+    )
+
+    # 1. Public portal availability starts RUNNING
+    pub_init = client.get("/api/portal/status")
+    assert pub_init.status_code == 200
+    assert pub_init.json() == {
+        "portal_status": "RUNNING",
+        "available": True,
+        "message": None,
+    }
+
+    # 2. Unauthorized users & students cannot access or modify server control
+    assert client.get("/api/admin/server/status").status_code == 401
+    assert client.post("/api/admin/server/start").status_code == 401
+    assert client.post("/api/admin/server/stop").status_code == 401
+
+    student_token = _student_login(client, "24091A0501", "15-08-2006")
+    for method, path in (
+        ("GET", "/api/admin/server/status"),
+        ("POST", "/api/admin/server/start"),
+        ("POST", "/api/admin/server/stop"),
+    ):
+        resp = client.request(
+            method, path, headers={"Authorization": f"Bearer {student_token}"}
+        )
+        assert resp.status_code == 403
+
+    # 3. Admin views status and cannot start when already RUNNING
+    admin_token = _admin_login(client)
+    st_running = client.get(
+        "/api/admin/server/status",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert st_running.status_code == 200
+    st_data = st_running.json()
+    assert st_data["status"] == "RUNNING"
+    assert st_data["portal_status"] == "RUNNING"
+    assert st_data["can_start"] is False
+    assert st_data["can_stop"] is True
+
+    dup_start = client.post(
+        "/api/admin/server/start",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert dup_start.status_code == 409
+
+    # 4. Admin stops the Student Portal -> STOPPED, persisted + audited
+    stop_resp = client.post(
+        "/api/admin/server/stop",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert stop_resp.status_code == 200
+    assert stop_resp.json()["ok"] is True
+    assert stop_resp.json()["status"] == "STOPPED"
+    assert (
+        stop_resp.json()["message"]
+        == "Server stopped successfully. Student Portal access has been disabled."
+    )
+
+    # Prevent duplicate stop
+    dup_stop = client.post(
+        "/api/admin/server/stop",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert dup_stop.status_code == 409
+
+    # 5. Public status & ALL Student Portal APIs are blocked with 503 maintenance message
+    pub_stopped = client.get("/api/portal/status")
+    assert pub_stopped.status_code == 200
+    assert pub_stopped.json() == {
+        "portal_status": "STOPPED",
+        "available": False,
+        "message": maintenance_msg,
+    }
+
+    blocked_login = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": "24091A0501", "password": "15-08-2006"},
+    )
+    assert blocked_login.status_code == 503
+    assert blocked_login.json()["detail"] == maintenance_msg
+
+    for method, path, body in (
+        ("GET", "/api/auth/me", None),
+        ("GET", "/api/student/me", None),
+        ("POST", "/api/teams/verify-member", {"registration_number": "24091A0502"}),
+        (
+            "POST",
+            "/api/teams/submit",
+            {
+                "team_size": 2,
+                "terms_accepted": True,
+                "members": [
+                    _member_payload(
+                        "24091A0501",
+                        "Leader One",
+                        "Male",
+                        "A1",
+                        "a@college.edu",
+                        "9876543210",
+                        "aone",
+                    ),
+                    _member_payload(
+                        "24091A0502",
+                        "Member Two",
+                        "Female",
+                        "A2",
+                        "b@college.edu",
+                        "9876543211",
+                        "btwo",
+                    ),
+                ],
+            },
+        ),
+    ):
+        r = client.request(
+            method,
+            path,
+            headers={"Authorization": f"Bearer {student_token}"},
+            json=body,
+        )
+        assert r.status_code == 503, (path, r.text)
+        assert r.json()["detail"] == maintenance_msg
+
+    # 6. Admin Portal remains 100% accessible while Student Portal is STOPPED
+    admin_stats = client.get(
+        "/api/admin/stats",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert admin_stats.status_code == 200
+    assert admin_stats.json()["portal_status"] == "STOPPED"
+
+    # 7. Simulate fresh backend client restart: status stays STOPPED in DB
+    with TestClient(app) as restarted_client:
+        assert restarted_client.get("/api/portal/status").json()["portal_status"] == "STOPPED"
+        assert (
+            restarted_client.post(
+                "/api/auth/student/login",
+                json={"registration_number": "24091A0501", "password": "15-08-2006"},
+            ).status_code
+            == 503
+        )
+        restarted_admin_token = _admin_login(restarted_client)
+        restarted_status = restarted_client.get(
+            "/api/admin/server/status",
+            headers={"Authorization": f"Bearer {restarted_admin_token}"},
+        )
+        assert restarted_status.status_code == 200
+        sr = restarted_status.json()
+        assert sr["status"] == "STOPPED"
+        assert sr["last_stopped_at"] is not None
+        assert sr["updated_by"] == "admin"
+        assert sr["audit_logs"][0]["action"] == "STOP"
+        assert sr["audit_logs"][0]["admin_username"] == "admin"
+
+        # 8. Admin starts server -> RUNNING, student login & team registration work again
+        start_resp = restarted_client.post(
+            "/api/admin/server/start",
+            headers={"Authorization": f"Bearer {restarted_admin_token}"},
+        )
+        assert start_resp.status_code == 200
+        assert start_resp.json()["ok"] is True
+        assert start_resp.json()["status"] == "RUNNING"
+        assert (
+            start_resp.json()["message"]
+            == "Server started successfully. Student Portal is now available."
+        )
+
+        # Student can log in & register a valid team
+        ok_student_token = _student_login(restarted_client, "24091A0501", "15-08-2006")
+        ok_team = restarted_client.post(
+            "/api/teams/submit",
+            headers={"Authorization": f"Bearer {ok_student_token}"},
+            json={
+                "team_size": 2,
+                "terms_accepted": True,
+                "terms_version": TERMS_VERSION,
+                "confirmation_text": build_terms_confirmation_text(2),
+                "members": [
+                    _member_payload(
+                        "24091A0501",
+                        "Leader One",
+                        "Male",
+                        "A1",
+                        "a@college.edu",
+                        "9876543210",
+                        "aone",
+                    ),
+                    _member_payload(
+                        "24091A0502",
+                        "Member Two",
+                        "Female",
+                        "A2",
+                        "b@college.edu",
+                        "9876543211",
+                        "btwo",
+                    ),
+                ],
+            },
+        )
+        assert ok_team.status_code == 201, ok_team.text
+        final_status = restarted_client.get(
+            "/api/admin/server/status",
+            headers={"Authorization": f"Bearer {restarted_admin_token}"},
+        ).json()
+        assert final_status["status"] == "RUNNING"
+        assert final_status["last_started_at"] is not None
+        assert final_status["audit_logs"][0]["action"] == "START"
+
+
+

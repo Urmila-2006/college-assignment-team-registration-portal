@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import Admin, Student
 from app.security import ACCESS_COOKIE_NAME, decode_access_token
+from app.services.server_management_service import ensure_student_portal_available
 
 
 def _extract_token(
@@ -63,6 +64,7 @@ def get_current_student(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Student account not found.",
         )
+    ensure_student_portal_available(db)
     return student
 
 

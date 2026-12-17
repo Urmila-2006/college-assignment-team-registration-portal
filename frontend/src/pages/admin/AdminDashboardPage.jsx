@@ -138,7 +138,22 @@ export default function AdminDashboardPage() {
           </p>
         </div>
 
-        <div className="flex flex-wrap gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Link
+            to="/admin/server"
+            className={`inline-flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold transition ${
+              stats.portal_status === 'STOPPED'
+                ? 'border-red-200 bg-red-50 text-red-800 hover:bg-red-100'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+            }`}
+          >
+            <span
+              className={`h-2.5 w-2.5 rounded-full ${
+                stats.portal_status === 'STOPPED' ? 'bg-red-500' : 'bg-emerald-500'
+              }`}
+            />
+            Student Portal: {stats.portal_status || 'RUNNING'}
+          </Link>
           <Link to="/admin/upload" className="btn-secondary py-2 px-4 text-xs sm:text-sm">
             <Upload className="h-4 w-4 text-[#00FFFF]" />
             Upload Students

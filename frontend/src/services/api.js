@@ -191,6 +191,16 @@ async function request(path, options = {}) {
       message =
         data?.detail ||
         'Backend server is currently unavailable or offline. Please check that the Railway backend service is running and try again.'
+      if (
+        res.status === 503 &&
+        typeof data?.detail === 'string' &&
+        data.detail.includes('Student Portal is currently unavailable') &&
+        typeof window !== 'undefined'
+      ) {
+        window.dispatchEvent(
+          new CustomEvent('portal:maintenance', { detail: data.detail })
+        )
+      }
     } else if (!message) {
       message = `Request failed (${res.status}). Please try again.`
     }
@@ -249,6 +259,7 @@ async function downloadFile(path, fallbackFilename) {
 
 export const api = {
   healthCheck: () => request('/api/health'),
+  getPortalStatus: () => request('/api/portal/status'),
 
   // Auth
   studentLogin: (registration_number, password) =>

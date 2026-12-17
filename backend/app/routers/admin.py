@@ -38,6 +38,7 @@ from app.services.excel_service import (
     build_report_bytes,
 )
 from app.services.server_management_service import (
+    get_portal_availability,
     get_server_status,
     trigger_server_start,
     trigger_server_stop,
@@ -133,6 +134,7 @@ def get_dashboard_stats(
         four_member_teams=four_member_teams,
         students_not_registered=students_not_registered,
         total_registered_students=total_registered_students,
+        portal_status=get_portal_availability(db).portal_status,
         email_sent_count=int(email_agg[0] or 0),
         email_failed_count=int(email_agg[1] or 0),
         email_pending_count=int(email_agg[2] or 0),

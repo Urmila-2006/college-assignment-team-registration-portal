@@ -2,7 +2,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import SessionLocal
-from app.models import Admin, TeamCounter
+from app.models import Admin, PortalServerConfig, TeamCounter
 from app.security import hash_secret
 from app.services.validation import TEAM_BATCH_COUNTER_KEY, TEAM_BATCH_PREFIX
 
@@ -39,6 +39,15 @@ def ensure_seed_data(db: Session) -> None:
                 full_name=settings.DEFAULT_ADMIN_FULL_NAME,
                 password_hash=hash_secret(settings.DEFAULT_ADMIN_PASSWORD),
                 is_active=True,
+            )
+        )
+
+    portal_cfg = db.query(PortalServerConfig).filter(PortalServerConfig.id == 1).first()
+    if portal_cfg is None:
+        db.add(
+            PortalServerConfig(
+                id=1,
+                portal_status="RUNNING",
             )
         )
 

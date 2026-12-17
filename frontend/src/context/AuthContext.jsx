@@ -8,12 +8,30 @@ import {
 
 const AuthContext = createContext(null)
 
+const DEFAULT_PORTAL_STATUS = {
+  portal_status: 'RUNNING',
+  available: true,
+  message: null,
+}
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null)
   const [loading, setLoading] = useState(true)
   const [authError, setAuthError] = useState('')
+  const [portalStatus, setPortalStatus] = useState(DEFAULT_PORTAL_STATUS)
+
+  const checkPortalStatus = useCallback(async () => {
+    try {
+      const statusRes = await api.getPortalStatus()
+      setPortalStatus(statusRes)
+      return statusRes
+    } catch {
+      return null
+    }
+  }, [])
 
   const refreshSession = useCallback(async () => {
+    await checkPortalStatus()
     const token = getAuthToken()
     if (!token) {
       setUser(null)
@@ -31,6 +49,16 @@ export function AuthProvider({ children }) {
         clearAuthSession()
         setUser(null)
         setAuthError('')
+      } else if (
+        err?.status === 503 &&
+        err?.message?.includes('Student Portal is currently unavailable')
+      ) {
+        setPortalStatus({
+          portal_status: 'STOPPED',
+          available: false,
+          message: err.message,
+        })
+        setAuthError('')
       } else {
         setAuthError(err?.message || 'Unable to verify session with server.')
       }
@@ -38,7 +66,7 @@ export function AuthProvider({ children }) {
     } finally {
       setLoading(false)
     }
-  }, [])
+  }, [checkPortalStatus])
 
   useEffect(() => {
     refreshSession()
@@ -49,8 +77,21 @@ export function AuthProvider({ children }) {
       clearAuthSession()
       setUser(null)
     }
+    const handleMaintenance = (evt) => {
+      setPortalStatus({
+        portal_status: 'STOPPED',
+        available: false,
+        message:
+          evt?.detail ||
+          'The Student Portal is currently unavailable. Please contact the administrator or try again later.',
+      })
+    }
     window.addEventListener('portal:unauthorized', handleUnauthorized)
-    return () => window.removeEventListener('portal:unauthorized', handleUnauthorized)
+    window.addEventListener('portal:maintenance', handleMaintenance)
+    return () => {
+      window.removeEventListener('portal:unauthorized', handleUnauthorized)
+      window.removeEventListener('portal:maintenance', handleMaintenance)
+    }
   }, [])
 
   const loginStudent = async (registrationNumber, password) => {
@@ -60,6 +101,7 @@ export function AuthProvider({ children }) {
       setAuthSession(res.access_token, 'student')
     }
     setUser(res.user)
+    setPortalStatus(DEFAULT_PORTAL_STATUS)
     return res.user
   }
 
@@ -88,6 +130,8 @@ export function AuthProvider({ children }) {
         user,
         loading,
         authError,
+        portalStatus,
+        checkPortalStatus,
         refreshSession,
         loginStudent,
         loginAdmin,

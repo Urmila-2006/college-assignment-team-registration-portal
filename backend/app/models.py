@@ -366,3 +366,31 @@ class ServerControlAuditLog(Base):
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
     )
+
+
+class PortalServerConfig(Base):
+    __tablename__ = "portal_server_config"
+    __table_args__ = (
+        CheckConstraint(
+            "portal_status IN ('RUNNING', 'STOPPED', 'STARTING', 'STOPPING')",
+            name="ck_portal_server_config_status",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    portal_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="RUNNING", server_default=text("'RUNNING'")
+    )
+    last_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_stopped_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
+    )
+    updated_by: Mapped[str | None] = mapped_column(String(80), nullable=True)

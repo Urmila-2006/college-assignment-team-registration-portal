@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useState } from 'react'
 import {
   Activity,
-  AlertTriangle,
-  CheckCircle2,
   Clock,
+  Loader2,
   Play,
   RefreshCw,
   Server,
   ShieldCheck,
   Square,
+  UserCheck,
 } from 'lucide-react'
 import { api } from '../../services/api'
 import AlertBanner from '../../components/AlertBanner'
@@ -16,11 +16,17 @@ import ConfirmDialog from '../../components/ConfirmDialog'
 import { AdminDashboardSkeleton } from '../../components/Skeletons'
 
 const STATUS_BADGE = {
-  Running: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  Stopped: 'bg-slate-200 text-slate-800 border-slate-300',
-  Starting: 'bg-amber-100 text-amber-800 border-amber-200',
-  Stopping: 'bg-amber-100 text-amber-800 border-amber-200',
-  Error: 'bg-red-100 text-red-800 border-red-200',
+  RUNNING: 'bg-emerald-100 text-emerald-800 border-emerald-300',
+  STOPPED: 'bg-red-100 text-red-800 border-red-300',
+  STARTING: 'bg-amber-100 text-amber-800 border-amber-300',
+  STOPPING: 'bg-amber-100 text-amber-800 border-amber-300',
+}
+
+const STATUS_DOT = {
+  RUNNING: 'bg-emerald-500',
+  STOPPED: 'bg-red-500',
+  STARTING: 'bg-amber-500 animate-pulse',
+  STOPPING: 'bg-amber-500 animate-pulse',
 }
 
 export default function AdminServerPage() {
@@ -28,8 +34,8 @@ export default function AdminServerPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [actionResult, setActionResult] = useState(null)
-  const [confirmAction, setConfirmAction] = useState(null) // 'START' | 'STOP' | null
-  const [executing, setExecuting] = useState(false)
+  const [confirmStopOpen, setConfirmStopOpen] = useState(false)
+  const [pendingAction, setPendingAction] = useState(null) // 'START' | 'STOP' | null
 
   const loadStatus = useCallback(async () => {
     setLoading(true)
@@ -48,29 +54,47 @@ export default function AdminServerPage() {
     loadStatus()
   }, [loadStatus])
 
-  const handleConfirmedAction = async () => {
-    if (!confirmAction) return
-    setExecuting(true)
+  const handleStartServer = async () => {
+    if (pendingAction || !statusData?.can_start) return
+    setPendingAction('START')
     setActionResult(null)
     try {
-      const res =
-        confirmAction === 'START'
-          ? await api.startAdminServer()
-          : await api.stopAdminServer()
+      const res = await api.startAdminServer()
       setActionResult({
         ok: res.ok,
         message: res.message,
       })
-      setConfirmAction(null)
       await loadStatus()
     } catch (err) {
       setActionResult({
         ok: false,
-        message: err.message || `Failed to ${confirmAction.toLowerCase()} server.`,
+        message: err.message || 'Failed to start the server.',
       })
-      setConfirmAction(null)
     } finally {
-      setExecuting(false)
+      setPendingAction(null)
+    }
+  }
+
+  const handleConfirmedStop = async () => {
+    if (pendingAction) return
+    setPendingAction('STOP')
+    setActionResult(null)
+    try {
+      const res = await api.stopAdminServer()
+      setActionResult({
+        ok: res.ok,
+        message: res.message,
+      })
+      setConfirmStopOpen(false)
+      await loadStatus()
+    } catch (err) {
+      setActionResult({
+        ok: false,
+        message: err.message || 'Failed to stop the server.',
+      })
+      setConfirmStopOpen(false)
+    } finally {
+      setPendingAction(null)
     }
   }
 
@@ -78,8 +102,17 @@ export default function AdminServerPage() {
     return <AdminDashboardSkeleton />
   }
 
-  const badgeClass =
-    STATUS_BADGE[statusData?.status] || STATUS_BADGE.Running
+  const rawStatus = (statusData?.portal_status || statusData?.status || 'RUNNING').toUpperCase()
+  const displayStatus =
+    pendingAction === 'START'
+      ? 'STARTING'
+      : pendingAction === 'STOP'
+      ? 'STOPPING'
+      : rawStatus
+
+  const badgeClass = STATUS_BADGE[displayStatus] || STATUS_BADGE.RUNNING
+  const dotClass = STATUS_DOT[displayStatus] || STATUS_DOT.RUNNING
+  const isBusy = Boolean(pendingAction)
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
@@ -89,14 +122,14 @@ export default function AdminServerPage() {
             Server Management
           </h1>
           <p className="text-sm text-slate-500">
-            Monitor backend application status, database safety protections, and Railway control audit logs.
+            Control Student Portal availability while keeping Administrator access and PostgreSQL data online.
           </p>
         </div>
 
         <button
           type="button"
           onClick={loadStatus}
-          disabled={loading}
+          disabled={loading || isBusy}
           className="btn-secondary py-2 px-4 text-xs sm:text-sm"
         >
           <RefreshCw className={`h-4 w-4 text-[#00FFFF] ${loading ? 'animate-spin' : ''}`} />
@@ -109,12 +142,6 @@ export default function AdminServerPage() {
       {actionResult && (
         <AlertBanner type={actionResult.ok ? 'success' : 'error'}>
           {actionResult.message}
-        </AlertBanner>
-      )}
-
-      {statusData?.limitation_notice && (
-        <AlertBanner type="warning" title="Railway Server Control Architecture Notice">
-          {statusData.limitation_notice}
         </AlertBanner>
       )}
 
@@ -131,9 +158,14 @@ export default function AdminServerPage() {
               </div>
               <div>
                 <span
-                  className={`inline-flex rounded-full border px-3 py-1 text-sm font-extrabold ${badgeClass}`}
+                  className={`inline-flex items-center gap-2 rounded-full border px-3 py-1 text-sm font-extrabold ${badgeClass}`}
                 >
-                  {statusData.status}
+                  {isBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <span className={`h-2.5 w-2.5 rounded-full ${dotClass}`} />
+                  )}
+                  {displayStatus}
                 </span>
               </div>
             </div>
@@ -141,7 +173,7 @@ export default function AdminServerPage() {
             <div className="portal-card p-5 space-y-2">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                  Server Health Status
+                  Database Health
                 </span>
                 <Activity className="h-5 w-5 text-emerald-600" />
               </div>
@@ -155,7 +187,7 @@ export default function AdminServerPage() {
                 <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
                   Last Started Time
                 </span>
-                <Clock className="h-5 w-5 text-[#010D47]" />
+                <Clock className="h-5 w-5 text-emerald-600" />
               </div>
               <p className="text-xs sm:text-sm font-bold text-[#010D47]">
                 {statusData.last_started_at
@@ -169,7 +201,7 @@ export default function AdminServerPage() {
                 <span className="text-xs font-bold uppercase tracking-wide text-slate-500">
                   Last Stopped Time
                 </span>
-                <Clock className="h-5 w-5 text-[#FF6600]" />
+                <Clock className="h-5 w-5 text-red-600" />
               </div>
               <p className="text-xs sm:text-sm font-bold text-[#010D47]">
                 {statusData.last_stopped_at
@@ -179,14 +211,14 @@ export default function AdminServerPage() {
             </div>
           </div>
 
-          {/* Controls Card */}
+          {/* Start / Stop Controls Card */}
           <div className="portal-card p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div>
                 <h2 className="text-base font-bold text-[#010D47]">
-                  Application Service Controls ({statusData.provider})
+                  Student Portal Availability Controls
                 </h2>
-                <p className="text-xs text-slate-500 mt-1">
+                <p className="text-xs text-slate-600 mt-1">
                   {statusData.message}
                 </p>
               </div>
@@ -194,60 +226,45 @@ export default function AdminServerPage() {
               <div className="flex flex-wrap items-center gap-3">
                 <button
                   type="button"
-                  disabled={executing || (!statusData.configured && !statusData.can_start_independently)}
-                  onClick={() => setConfirmAction('START')}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
+                  disabled={isBusy || !statusData.can_start}
+                  onClick={handleStartServer}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
                 >
-                  <Play className="h-4 w-4" />
+                  {pendingAction === 'START' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Play className="h-4 w-4" />
+                  )}
                   Start Server
                 </button>
 
                 <button
                   type="button"
-                  disabled={executing || !statusData.can_stop}
-                  onClick={() => setConfirmAction('STOP')}
-                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-bold text-white hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
+                  disabled={isBusy || !statusData.can_stop}
+                  onClick={() => setConfirmStopOpen(true)}
+                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
                 >
-                  <Square className="h-4 w-4" />
+                  {pendingAction === 'STOP' ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Square className="h-4 w-4" />
+                  )}
                   Stop Server
                 </button>
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-3 pt-2 border-t border-slate-200 text-xs">
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold ${
-                  statusData.database_protected
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-red-100 text-red-800'
-                }`}
-              >
+            <div className="flex flex-wrap gap-3 pt-3 border-t border-slate-200 text-xs">
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 font-semibold text-emerald-800">
                 <ShieldCheck className="h-3.5 w-3.5" />
-                PostgreSQL Database Protected:{' '}
-                {statusData.database_protected ? 'Yes' : 'Blocked'}
+                PostgreSQL &amp; Admin Portal Always Protected
               </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold ${
-                  statusData.configured
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-amber-100 text-amber-800'
-                }`}
-              >
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Railway Service API:{' '}
-                {statusData.configured ? 'Configured' : 'Not Configured'}
-              </span>
-              <span
-                className={`inline-flex items-center gap-1 rounded-full px-3 py-1 font-semibold ${
-                  statusData.can_start_independently
-                    ? 'bg-emerald-100 text-emerald-800'
-                    : 'bg-slate-100 text-slate-700'
-                }`}
-              >
-                <AlertTriangle className="h-3.5 w-3.5" />
-                Independent Controller:{' '}
-                {statusData.can_start_independently ? 'Connected' : 'Standalone Mode'}
-              </span>
+              {statusData.updated_by && (
+                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F7FC] border border-slate-200 px-3 py-1 font-semibold text-[#010D47]">
+                  <UserCheck className="h-3.5 w-3.5 text-[#010D47]" />
+                  Last Updated By: {statusData.updated_by}
+                </span>
+              )}
             </div>
           </div>
 
@@ -258,7 +275,7 @@ export default function AdminServerPage() {
                 Administrator Server Action Audit Log
               </h2>
               <p className="text-xs text-slate-500">
-                Permanent record of server control attempts in PostgreSQL.
+                Permanent record of Student Portal start and stop actions stored in PostgreSQL.
               </p>
             </div>
 
@@ -297,8 +314,6 @@ export default function AdminServerPage() {
                             className={`inline-flex rounded-full px-2.5 py-0.5 font-bold ${
                               log.status === 'SUCCESS'
                                 ? 'bg-emerald-100 text-emerald-800'
-                                : log.status === 'UNCONFIGURED'
-                                ? 'bg-amber-100 text-amber-800'
                                 : 'bg-red-100 text-red-800'
                             }`}
                           >
@@ -319,29 +334,15 @@ export default function AdminServerPage() {
       )}
 
       <ConfirmDialog
-        open={Boolean(confirmAction)}
-        title={
-          confirmAction === 'STOP'
-            ? 'Confirm Stopping Application Server?'
-            : 'Confirm Starting Application Server?'
-        }
-        message={
-          confirmAction === 'STOP'
-            ? 'Warning: Stopping the Railway backend application service will temporarily make the Student Portal unavailable until started again. PostgreSQL database and student/team data will NOT be stopped.'
-            : 'This will trigger an authorized start/redeploy of the Railway backend application service (PostgreSQL database will not be affected).'
-        }
-        confirmText={
-          executing
-            ? 'Processing...'
-            : confirmAction === 'STOP'
-            ? 'Yes, Stop Backend Server'
-            : 'Yes, Start Backend Server'
-        }
-        onConfirm={handleConfirmedAction}
+        open={confirmStopOpen}
+        title="Confirm Stopping Student Portal?"
+        message="Are you sure you want to stop the server? Students will no longer be able to access the Student Portal."
+        confirmText={pendingAction === 'STOP' ? 'Stopping...' : 'Yes, Stop Server'}
+        onConfirm={handleConfirmedStop}
         onCancel={() => {
-          if (!executing) setConfirmAction(null)
+          if (!pendingAction) setConfirmStopOpen(false)
         }}
-        loading={executing}
+        loading={pendingAction === 'STOP'}
       />
     </div>
   )

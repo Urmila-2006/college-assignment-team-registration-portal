@@ -7,7 +7,7 @@ import AlertBanner from '../../components/AlertBanner'
 import DobInput from '../../components/DobInput'
 
 export default function StudentLoginPage() {
-  const { user, loading, loginStudent } = useAuth()
+  const { user, loading, portalStatus, checkPortalStatus, loginStudent } = useAuth()
   const navigate = useNavigate()
 
   const [registrationNumber, setRegistrationNumber] = useState('')
@@ -16,20 +16,26 @@ export default function StudentLoginPage() {
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
+    checkPortalStatus()
+  }, [checkPortalStatus])
+
+  useEffect(() => {
     if (loading) return
-    if (user?.role === 'student') {
+    if (user?.role === 'student' && portalStatus?.available) {
       if (user.has_submitted_team) navigate('/status', { replace: true })
       else navigate('/rules', { replace: true })
     } else if (user?.role === 'admin') {
       navigate('/admin/dashboard', { replace: true })
     }
-  }, [user, loading, navigate])
+  }, [user, loading, portalStatus, navigate])
+
+  const portalStopped = Boolean(portalStatus && !portalStatus.available)
 
   const [dobError, setDobError] = useState('')
 
   const handleSubmit = async (e) => {
     e.preventDefault()
-    if (submitting) return
+    if (submitting || portalStopped) return
     setError('')
     setDobError('')
 
@@ -113,10 +119,17 @@ export default function StudentLoginPage() {
             </p>
           </div>
 
-          {error && (
-            <AlertBanner type="error" className="mb-5">
-              {error}
+          {portalStopped ? (
+            <AlertBanner type="warning" title="Portal Unavailable" className="mb-5">
+              {portalStatus.message ||
+                'The Student Portal is currently unavailable. Please contact the administrator or try again later.'}
             </AlertBanner>
+          ) : (
+            error && (
+              <AlertBanner type="error" className="mb-5">
+                {error}
+              </AlertBanner>
+            )
           )}
 
           <form onSubmit={handleSubmit} autoComplete="off" className="space-y-5">
@@ -134,12 +147,13 @@ export default function StudentLoginPage() {
                 autoComplete="off"
                 data-lpignore="true"
                 data-form-type="other"
+                disabled={portalStopped}
                 value={registrationNumber}
                 onChange={(e) =>
                   setRegistrationNumber(e.target.value.toUpperCase())
                 }
                 placeholder="e.g., 2X091A05XX"
-                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-[#010D47] placeholder:text-slate-400 focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30"
+                className="w-full rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-[#010D47] placeholder:text-slate-400 focus:border-[#010D47] focus:outline-none focus:ring-2 focus:ring-[#00FFFF]/30 disabled:bg-slate-100 disabled:cursor-not-allowed"
               />
             </div>
 
@@ -150,6 +164,7 @@ export default function StudentLoginPage() {
               placeholder="DD/MM/YYYY"
               value={password}
               externalError={dobError}
+              disabled={portalStopped}
               onChange={(formattedDob) => {
                 setPassword(formattedDob)
                 if (dobError) setDobError('')
@@ -158,7 +173,7 @@ export default function StudentLoginPage() {
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || portalStopped}
               aria-busy={submitting}
               className="w-full btn-primary py-3 text-sm disabled:opacity-75 disabled:cursor-not-allowed"
             >

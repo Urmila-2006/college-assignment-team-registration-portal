@@ -4,19 +4,22 @@ import os
 from pathlib import Path
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, Response
+from fastapi import Depends, FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.orm import Session
 
 # Load environment variables from backend/.env and workspace .env at entry point
 load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 load_dotenv()
 
 from app.config import get_settings
-from app.database import SessionLocal, verify_database_connection
+from app.database import SessionLocal, get_db, verify_database_connection
 from app.routers import admin, auth, students, teams
+from app.schemas import PortalAvailabilityResponse
 from app.seed import ensure_seed_data
 from app.services.email_service import validate_smtp_config
+from app.services.server_management_service import get_portal_availability
 
 if not logging.getLogger().handlers:
     logging.basicConfig(
@@ -141,3 +144,8 @@ def root_health_check():
 @app.get("/api/health")
 def health_check():
     return _build_health_response()
+
+
+@app.get("/api/portal/status", response_model=PortalAvailabilityResponse)
+def public_portal_status(db: Session = Depends(get_db)):
+    return get_portal_availability(db)
