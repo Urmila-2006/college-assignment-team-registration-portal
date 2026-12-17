@@ -459,14 +459,15 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     assert stats["total_registered_students"] == 4
     assert stats["students_not_registered"] == 1
 
-    # Batch number & search verification
-    bn_search = client.get(
-        "/api/admin/students?search=24CSE001",
+    # Student search verification by registration number
+    reg_search = client.get(
+        "/api/admin/students?search=24091A0501",
         headers={"Authorization": f"Bearer {admin_token}"},
     )
-    assert bn_search.status_code == 200
-    assert len(bn_search.json()) == 1
-    assert bn_search.json()[0]["batch_number"] == "24CSE001"
+    assert reg_search.status_code == 200
+    assert len(reg_search.json()) == 1
+    assert reg_search.json()[0]["registration_number"] == "24091A0501"
+    assert "batch_number" not in reg_search.json()[0]
 
     # Server management RBAC & status check (credentials never leaked)
     student_srv = client.get(
@@ -489,9 +490,8 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     )
     assert reg_xlsx.status_code == 200
     ws_reg = load_workbook(BytesIO(reg_xlsx.content)).active
-    assert [ws_reg.cell(row=1, column=c).value for c in range(1, 15)] == [
+    assert [ws_reg.cell(row=1, column=c).value for c in range(1, 14)] == [
         "S.No",
-        "Batch Number",
         "Registration Number",
         "Student Name",
         "Gender",
@@ -515,9 +515,8 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     wb_u = load_workbook(BytesIO(unreg_resp.content))
     assert wb_u.sheetnames == ["Not_Registered_Students"]
     ws_u = wb_u.active
-    assert [ws_u.cell(row=1, column=c).value for c in range(1, 8)] == [
+    assert [ws_u.cell(row=1, column=c).value for c in range(1, 7)] == [
         "S.No",
-        "Batch Number",
         "Registration Number",
         "Student Name",
         "Gender",
@@ -525,7 +524,7 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
         "Registration Status",
     ]
     assert ws_u.max_row == 2
-    assert ws_u.cell(row=2, column=3).value == "24091A0503"
+    assert ws_u.cell(row=2, column=2).value == "24091A0503"
 
     two_resp = client.get(
         "/api/admin/reports/Two_Member_Teams.xlsx",

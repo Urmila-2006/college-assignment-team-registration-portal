@@ -93,7 +93,6 @@ def _to_xlsx_bytes(wb: Workbook) -> bytes:
 def build_registered_students_excel_bytes(db: Session) -> bytes:
     headers = [
         "S.No",
-        "Batch Number",
         "Registration Number",
         "Student Name",
         "Gender",
@@ -132,11 +131,9 @@ def build_registered_students_excel_bytes(db: Session) -> bytes:
         seen_student_ids.add(m.student_id)
         team = m.team
         leader_name = team.leader.name if team and team.leader else ""
-        batch_no = m.student.batch_number if m.student else ""
         ws.append(
             [
                 serial,
-                batch_no,
                 m.registration_number,
                 m.student_name,
                 m.gender,
@@ -155,15 +152,15 @@ def build_registered_students_excel_bytes(db: Session) -> bytes:
         for col_idx in range(1, len(headers) + 1):
             cell = ws.cell(row=row_num, column=col_idx)
             cell.fill = fill
-            cell.font = LEADER_FONT if m.is_leader and col_idx == 4 else MEMBER_FONT
+            cell.font = LEADER_FONT if m.is_leader and col_idx == 3 else MEMBER_FONT
             cell.border = CELL_BORDER
             cell.alignment = Alignment(
-                horizontal="center" if col_idx in (1, 2, 3, 5, 6, 8, 9, 11, 12) else "left",
+                horizontal="center" if col_idx in (1, 2, 4, 5, 7, 8, 10, 11) else "left",
                 vertical="center",
             )
-            if col_idx == 12:
+            if col_idx == 11:
                 cell.number_format = "0.00"
-            elif col_idx in (13, 14):
+            elif col_idx in (12, 13):
                 _apply_hyperlink_if_url(cell)
         ws.row_dimensions[row_num].height = 20
         serial += 1
@@ -176,7 +173,6 @@ def build_registered_students_excel_bytes(db: Session) -> bytes:
 def build_not_registered_students_excel_bytes(db: Session) -> bytes:
     headers = [
         "S.No",
-        "Batch Number",
         "Registration Number",
         "Student Name",
         "Gender",
@@ -187,7 +183,7 @@ def build_not_registered_students_excel_bytes(db: Session) -> bytes:
         db.query(Student)
         .outerjoin(TeamMember, TeamMember.student_id == Student.id)
         .filter(TeamMember.id.is_(None))
-        .order_by(Student.batch_number.asc(), Student.registration_number.asc())
+        .order_by(Student.registration_number.asc())
         .all()
     )
 
@@ -206,7 +202,6 @@ def build_not_registered_students_excel_bytes(db: Session) -> bytes:
         ws.append(
             [
                 serial,
-                s.batch_number,
                 s.registration_number,
                 s.name,
                 s.gender or "",
@@ -221,7 +216,7 @@ def build_not_registered_students_excel_bytes(db: Session) -> bytes:
             cell.font = MEMBER_FONT
             cell.border = CELL_BORDER
             cell.alignment = Alignment(
-                horizontal="left" if col_idx == 4 else "center",
+                horizontal="left" if col_idx == 3 else "center",
                 vertical="center",
             )
         ws.row_dimensions[row_num].height = 20
@@ -238,7 +233,6 @@ def build_team_size_excel_bytes(db: Session, team_size: int) -> bytes:
         prefix = f"Member {idx}"
         headers.extend(
             [
-                f"{prefix} Batch Number",
                 f"{prefix} Registration Number",
                 f"{prefix} Name",
                 f"{prefix} Gender",
@@ -281,7 +275,6 @@ def build_team_size_excel_bytes(db: Session, team_size: int) -> bytes:
             base_col = len(row_values) + 1
             row_values.extend(
                 [
-                    m.student.batch_number if m.student else "",
                     m.registration_number,
                     m.student_name,
                     m.gender,
@@ -293,8 +286,8 @@ def build_team_size_excel_bytes(db: Session, team_size: int) -> bytes:
                     m.linkedin_url,
                 ]
             )
-            cgpa_col_indices.append(base_col + 7)
-            url_col_indices.extend([base_col + 8, base_col + 9])
+            cgpa_col_indices.append(base_col + 6)
+            url_col_indices.extend([base_col + 7, base_col + 8])
 
         ws.append(row_values)
         fill = EVEN_ROW_FILL if t_idx % 2 == 1 else ODD_ROW_FILL
@@ -319,7 +312,6 @@ def build_team_size_excel_bytes(db: Session, team_size: int) -> bytes:
 def build_complete_student_database_excel_bytes(db: Session) -> bytes:
     headers = [
         "S.No",
-        "Batch Number",
         "Registration Number",
         "Student Name",
         "Gender",
@@ -330,7 +322,7 @@ def build_complete_student_database_excel_bytes(db: Session) -> bytes:
     students = (
         db.query(Student)
         .options(joinedload(Student.team_membership))
-        .order_by(Student.batch_number.asc(), Student.registration_number.asc())
+        .order_by(Student.registration_number.asc())
         .all()
     )
 
@@ -345,7 +337,6 @@ def build_complete_student_database_excel_bytes(db: Session) -> bytes:
         ws.append(
             [
                 idx,
-                s.batch_number,
                 s.registration_number,
                 s.name,
                 s.gender or "",
@@ -361,7 +352,7 @@ def build_complete_student_database_excel_bytes(db: Session) -> bytes:
             cell.font = MEMBER_FONT
             cell.border = CELL_BORDER
             cell.alignment = Alignment(
-                horizontal="left" if col_idx == 4 else "center",
+                horizontal="left" if col_idx == 3 else "center",
                 vertical="center",
             )
         ws.row_dimensions[row_num].height = 20
@@ -378,7 +369,6 @@ def build_complete_team_details_excel_bytes(db: Session) -> bytes:
         "Team Size",
         "Registration Date",
         "Member Role",
-        "Batch Number",
         "Registration Number",
         "Student Name",
         "Gender",
@@ -425,7 +415,6 @@ def build_complete_team_details_excel_bytes(db: Session) -> bytes:
                     team.team_size if is_first else None,
                     reg_date if is_first else None,
                     "Team Leader" if m.is_leader else f"Member {m.member_order}",
-                    m.student.batch_number if m.student else "",
                     m.registration_number,
                     m.student_name,
                     m.gender,
@@ -446,12 +435,12 @@ def build_complete_team_details_excel_bytes(db: Session) -> bytes:
                     left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=bottom_side
                 )
                 cell.alignment = Alignment(
-                    horizontal="left" if col_idx in (2, 8, 11, 14, 15) else "center",
+                    horizontal="left" if col_idx in (2, 7, 10, 13, 14) else "center",
                     vertical="center",
                 )
-                if col_idx == 13:
+                if col_idx == 12:
                     cell.number_format = "0.00"
-                elif col_idx in (14, 15):
+                elif col_idx in (13, 14):
                     _apply_hyperlink_if_url(cell)
             ws.row_dimensions[current_row].height = 20
             current_row += 1

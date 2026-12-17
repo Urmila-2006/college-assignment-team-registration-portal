@@ -40,7 +40,7 @@ export default function TeamStatusPage() {
                 LOCKED &amp; VERIFIED REGISTRATION
               </div>
               <h1 className="text-2xl sm:text-3xl font-extrabold text-white">
-                Batch {team.team_number}
+                Team {team.team_number}
               </h1>
               <p className="text-sm text-slate-200 mt-1">
                 {team.team_size} Members • Sections:{' '}
@@ -66,7 +66,7 @@ export default function TeamStatusPage() {
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="bg-[#010D47] text-white">
                 <tr className="text-left text-xs font-bold uppercase tracking-wider">
-                  <th className="px-4 py-3">Batch No</th>
+                  <th className="px-4 py-3">#</th>
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Reg. No</th>
                   <th className="px-4 py-3">Gender</th>
@@ -79,8 +79,8 @@ export default function TeamStatusPage() {
               <tbody className="divide-y divide-slate-200 bg-white">
                 {team.members.map((m) => (
                   <tr key={m.id} className={m.is_leader ? 'bg-[#F5F7FC]' : ''}>
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-[#010D47]">
-                      {m.batch_number || m.member_order}
+                    <td className="px-4 py-3 font-bold text-[#010D47]">
+                      {m.member_order}
                     </td>
                     <td className="px-4 py-3 font-semibold text-[#010D47]">
                       <div className="flex flex-wrap items-center gap-2">

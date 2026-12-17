@@ -290,7 +290,6 @@ class TeamMemberResponse(BaseModel):
     id: int
     member_order: int
     is_leader: bool
-    batch_number: str | None = None
     student_name: str
     registration_number: str
     gender: str
@@ -479,7 +478,6 @@ class AdminStudentCreateRequest(BaseModel):
 
 class AdminStudentListItem(BaseModel):
     id: int
-    batch_number: str
     registration_number: str
     name: str
     date_of_birth: date

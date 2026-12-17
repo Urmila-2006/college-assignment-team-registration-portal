@@ -99,7 +99,7 @@ export default function AdminStudentsPage() {
       }
       const created = await api.addAdminStudent(payload)
       setAddSuccess(
-        `Added ${created.name} (${created.registration_number}, Batch ${created.batch_number}) successfully.`
+        `Added ${created.name} (${created.registration_number}) successfully.`
       )
       setFormState({
         registration_number: '',
@@ -127,7 +127,7 @@ export default function AdminStudentsPage() {
             Student Management
           </h1>
           <p className="text-sm text-slate-500">
-            Search students by Batch Number, Registration Number (HTNO), or Name and filter by Section (A1–A6).
+            Search students by Registration Number (HTNO) or Name and filter by Section (A1–A6).
           </p>
         </div>
 
@@ -152,7 +152,7 @@ export default function AdminStudentsPage() {
         >
           <div className="flex items-center gap-2 text-base font-bold text-[#010D47]">
             <Plus className="h-5 w-5 text-[#FF6600]" />
-            Add Individual Student (Auto-generates next 24CSE Batch Number)
+            Add Individual Student
           </div>
 
           {addError && <AlertBanner type="error">{addError}</AlertBanner>}
@@ -317,7 +317,7 @@ export default function AdminStudentsPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search by Batch Number, Registration Number, or Student Name..."
+            placeholder="Search by Registration Number or Student Name..."
             className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
           />
         </div>
@@ -355,14 +355,13 @@ export default function AdminStudentsPage() {
       {error && <AlertBanner type="error">{error}</AlertBanner>}
 
       {loading ? (
-        <TableSkeleton rows={8} cols={9} />
+        <TableSkeleton rows={8} cols={8} />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
             <thead className="bg-[#010D47] text-white">
               <tr className="text-left text-xs font-bold uppercase tracking-wider">
                 <th className="px-3 py-3">S.No</th>
-                <th className="px-3 py-3">Batch Number</th>
                 <th className="px-3 py-3">Reg. No (HTNO)</th>
                 <th className="px-3 py-3">Student Name</th>
                 <th className="px-3 py-3">Gender</th>
@@ -376,7 +375,7 @@ export default function AdminStudentsPage() {
               {students.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={9}
+                    colSpan={8}
                     className="px-4 py-8 text-center text-sm text-slate-500"
                   >
                     No students match your current search or filter.
@@ -387,9 +386,6 @@ export default function AdminStudentsPage() {
                   <tr key={s.id} className="hover:bg-slate-50/70">
                     <td className="px-3 py-3 text-xs font-semibold text-slate-500">
                       {(page - 1) * PAGE_SIZE + idx + 1}
-                    </td>
-                    <td className="px-3 py-3 font-mono text-xs font-bold text-[#010D47]">
-                      {s.batch_number}
                     </td>
                     <td className="px-3 py-3 font-mono text-xs font-bold text-slate-900">
                       {s.registration_number}

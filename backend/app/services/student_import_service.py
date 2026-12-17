@@ -100,41 +100,6 @@ class ParsedRowRecord:
     data: dict[str, object]
 
 
-BATCH_NUMBER_PREFIX = "24CSE"
-
-
-def allocate_batch_numbers(db: Session, count: int) -> list[str]:
-    """Allocate `count` unique sequential 24CSE### batch numbers above current max."""
-    if count <= 0:
-        return []
-    existing_values = [
-        row[0]
-        for row in db.query(Student.batch_number)
-        .filter(Student.batch_number.isnot(None))
-        .all()
-    ]
-    used_nums: set[int] = set()
-    for val in existing_values:
-        s = str(val or "").strip().upper()
-        if s.startswith(BATCH_NUMBER_PREFIX):
-            suffix = s[len(BATCH_NUMBER_PREFIX) :]
-            if suffix.isdigit():
-                used_nums.add(int(suffix))
-    next_seq = (max(used_nums) + 1) if used_nums else 1
-    allocated: list[str] = []
-    while len(allocated) < count:
-        while next_seq in used_nums:
-            next_seq += 1
-        allocated.append(f"{BATCH_NUMBER_PREFIX}{next_seq:03d}")
-        used_nums.add(next_seq)
-        next_seq += 1
-    return allocated
-
-
-def generate_next_batch_number(db: Session) -> str:
-    return allocate_batch_numbers(db, 1)[0]
-
-
 def _canonical_header(raw: object) -> str:
     key = re.sub(r"[^a-z0-9]+", "_", str(raw or "").strip().lower()).strip("_")
     return HEADER_ALIASES.get(key, key)
@@ -494,7 +459,6 @@ def import_students_from_file(
                 )
                 upsert_rows.append(
                     {
-                        "batch_number": existing.batch_number,
                         "registration_number": reg_no,
                         "name": name,
                         "date_of_birth": dob,
@@ -537,9 +501,6 @@ def import_students_from_file(
             )
 
     if new_insert_rows:
-        allocated = allocate_batch_numbers(db, len(new_insert_rows))
-        for item, bn in zip(new_insert_rows, allocated):
-            item["batch_number"] = bn
         upsert_rows.extend(new_insert_rows)
 
     if not dry_run and upsert_rows:

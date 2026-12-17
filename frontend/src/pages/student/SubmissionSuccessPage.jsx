@@ -51,7 +51,7 @@ export default function SubmissionSuccessPage() {
           <div className="flex flex-col items-center justify-center rounded-2xl border border-[#010D47]/20 bg-[#F5F7FC] p-6 text-center">
             <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#FF6600]">
               <Award className="h-4 w-4" />
-              Assigned Batch Number
+              Assigned Team Number
             </span>
             <p className="mt-1 text-4xl font-black tracking-tight text-[#010D47]">
               {team.team_number}

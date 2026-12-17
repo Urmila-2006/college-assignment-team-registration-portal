@@ -302,7 +302,7 @@ export default function AdminDashboardPage() {
             Student Management →
           </h2>
           <p className="mt-1 text-xs text-slate-500">
-            Search students by Batch Number, Registration Number, or Name, and filter by Section (A1–A6).
+            Search students by Registration Number or Name, and filter by Section (A1–A6).
           </p>
         </Link>
         <Link

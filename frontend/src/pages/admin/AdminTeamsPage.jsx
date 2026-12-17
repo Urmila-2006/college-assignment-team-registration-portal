@@ -88,7 +88,7 @@ export default function AdminTeamsPage() {
           Team Management
         </h1>
         <p className="text-sm text-slate-500">
-          Filter registered teams by team size (2–4) or section (A1–A6), or search by Team ID, Batch Number, Registration Number, or Name.
+          Filter registered teams by team size (2–4) or section (A1–A6), or search by Team ID, Registration Number, or Name.
         </p>
       </div>
 
@@ -99,7 +99,7 @@ export default function AdminTeamsPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search Team ID, Batch No, Reg. No, or Student Name..."
+            placeholder="Search Team ID, Reg. No, or Student Name..."
             className="w-full rounded-xl border border-slate-300 pl-10 pr-3 py-2 text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
           />
         </div>
@@ -148,7 +148,7 @@ export default function AdminTeamsPage() {
                 <th className="px-4 py-3">Team ID</th>
                 <th className="px-4 py-3">Size</th>
                 <th className="px-4 py-3">Team Leader</th>
-                <th className="px-4 py-3">Members (Batch, Reg. No &amp; Section)</th>
+                <th className="px-4 py-3">Members (Reg. No &amp; Section)</th>
                 <th className="px-4 py-3">Emails</th>
                 <th className="px-4 py-3">Registration Date</th>
                 <th className="px-4 py-3 text-right">Actions</th>
@@ -188,7 +188,6 @@ export default function AdminTeamsPage() {
                             key={m.id}
                             className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700"
                           >
-                            {m.batch_number ? `${m.batch_number} • ` : ''}
                             {m.student_name} ({m.registration_number}, {m.section})
                           </span>
                         ))}

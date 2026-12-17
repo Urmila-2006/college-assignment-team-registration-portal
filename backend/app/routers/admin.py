@@ -43,7 +43,6 @@ from app.services.server_management_service import (
     trigger_server_stop,
 )
 from app.services.student_import_service import (
-    generate_next_batch_number,
     generate_sample_template_xlsx,
     import_students_from_file,
 )
@@ -72,7 +71,6 @@ def _serialize_admin_student(student: Student) -> AdminStudentListItem:
     group_display = resolve_student_group_display(student.group_name, student.section)
     return AdminStudentListItem(
         id=student.id,
-        batch_number=student.batch_number,
         registration_number=student.registration_number,
         name=student.name,
         date_of_birth=student.date_of_birth,
@@ -155,8 +153,7 @@ def list_students(
     if search and search.strip():
         term = f"%{search.strip()}%"
         query = query.filter(
-            (Student.batch_number.ilike(term))
-            | (Student.registration_number.ilike(term))
+            (Student.registration_number.ilike(term))
             | (Student.name.ilike(term))
         )
 
@@ -168,7 +165,7 @@ def list_students(
     elif registration_status == "unregistered":
         query = query.filter(~Student.team_membership.has())
 
-    ordered = query.order_by(Student.batch_number.asc(), Student.registration_number.asc())
+    ordered = query.order_by(Student.registration_number.asc())
     if page is None:
         students = ordered.all()
         return [_serialize_admin_student(s) for s in students]
@@ -228,7 +225,6 @@ def add_student(
     dob = parse_dob_ddmmyyyy(payload.date_of_birth)
     resolved_group = resolve_student_group_code(payload.group_name, payload.section)
     student = Student(
-        batch_number=generate_next_batch_number(db),
         registration_number=payload.registration_number,
         name=payload.name,
         date_of_birth=dob,
@@ -337,7 +333,6 @@ def list_teams(
             (Team.team_number.ilike(term))
             | (Team.members.any(TeamMember.registration_number.ilike(term)))
             | (Team.members.any(TeamMember.student_name.ilike(term)))
-            | (Team.members.any(TeamMember.student.has(Student.batch_number.ilike(term))))
         )
 
     ordered = query.order_by(Team.team_number.asc())

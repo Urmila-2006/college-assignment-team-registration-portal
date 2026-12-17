@@ -53,7 +53,6 @@ def isolated_env(monkeypatch):
         ensure_seed_data(db)
         students = [
             Student(
-                batch_number="24CSE001",
                 registration_number="24091A0501",
                 name="Leader One",
                 date_of_birth=date(2006, 8, 15),
@@ -63,7 +62,6 @@ def isolated_env(monkeypatch):
                 group_name="A",
             ),
             Student(
-                batch_number="24CSE002",
                 registration_number="24091A0502",
                 name="Member Two",
                 date_of_birth=date(2006, 3, 22),
@@ -73,7 +71,6 @@ def isolated_env(monkeypatch):
                 group_name="A",
             ),
             Student(
-                batch_number="24CSE003",
                 registration_number="24091A0503",
                 name="Leader Two",
                 date_of_birth=date(2006, 5, 10),
@@ -83,7 +80,6 @@ def isolated_env(monkeypatch):
                 group_name="B",
             ),
             Student(
-                batch_number="24CSE004",
                 registration_number="24091A0504",
                 name="Member Four",
                 date_of_birth=date(2006, 7, 19),
@@ -93,7 +89,6 @@ def isolated_env(monkeypatch):
                 group_name="B",
             ),
             Student(
-                batch_number="24CSE005",
                 registration_number="24091A0505",
                 name="Preloaded Contact Student",
                 date_of_birth=date(2006, 9, 12),
@@ -586,6 +581,7 @@ def test_phase3_admin_stats_without_team_distribution(isolated_env):
     )
     assert students_resp.status_code == 200
     assert len(students_resp.json()) == 5
+    assert "batch_number" not in students_resp.json()[0]
 
     teams_resp = client.get(
         "/api/admin/teams",
@@ -594,6 +590,27 @@ def test_phase3_admin_stats_without_team_distribution(isolated_env):
     assert teams_resp.status_code == 200
     assert len(teams_resp.json()) == 1
     assert teams_resp.json()[0]["leader_registration_number"] == "24091A0501"
+    assert "batch_number" not in teams_resp.json()[0]["members"][0]
+
+    # Excel exports must not include Batch Number column
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    for report in (
+        "Registered_Students.xlsx",
+        "Not_Registered_Students.xlsx",
+        "Two_Member_Teams.xlsx",
+        "Complete_Student_Database.xlsx",
+        "Complete_Team_Details.xlsx",
+    ):
+        rep = client.get(
+            f"/api/admin/reports/{report}",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        )
+        assert rep.status_code == 200, report
+        ws = load_workbook(BytesIO(rep.content)).active
+        headers = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+        assert not any("batch" in str(h or "").lower() for h in headers), (report, headers)
 
     # Admin adding student with duplicate email/mobile rejects cleanly
     dup_admin_add = client.post(

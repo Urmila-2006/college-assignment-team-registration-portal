@@ -129,7 +129,6 @@ export default function AdminTeamDetailsPage() {
               <thead className="bg-[#010D47] text-white">
                 <tr className="text-left text-xs font-bold uppercase tracking-wider">
                   <th className="px-4 py-3">#</th>
-                  <th className="px-4 py-3">Batch No</th>
                   <th className="px-4 py-3">Student Name</th>
                   <th className="px-4 py-3">Reg. No</th>
                   <th className="px-4 py-3">Gender</th>
@@ -145,9 +144,6 @@ export default function AdminTeamDetailsPage() {
                   <tr key={m.id} className={m.is_leader ? 'bg-blue-50/40' : ''}>
                     <td className="px-4 py-3 font-bold text-slate-700">
                       {m.member_order}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-xs font-bold text-[#010D47]">
-                      {m.batch_number || '—'}
                     </td>
                     <td className="px-4 py-3 font-semibold text-slate-900">
                       <div className="flex items-center gap-1.5">

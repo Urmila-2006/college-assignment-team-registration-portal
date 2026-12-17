@@ -18,7 +18,7 @@ const REPORT_CARDS = [
     filename: 'Registered_Students.xlsx',
     title: '1. Registered Students',
     description:
-      'All students belonging to registered teams with Batch Number, HTNO, Section, Team ID, Leader, CGPA & links.',
+      'All students belonging to registered teams with HTNO, Section, Team ID, Leader, CGPA & links.',
     icon: UserCheck,
     statKey: 'registered_students',
     statLabel: 'Students',
@@ -27,7 +27,7 @@ const REPORT_CARDS = [
     filename: 'Not_Registered_Students.xlsx',
     title: '2. Not Registered Students',
     description:
-      'All students who have not yet registered in any team (Batch Number, HTNO, Name, Gender, Section).',
+      'All students who have not yet registered in any team (HTNO, Name, Gender, Section).',
     icon: UserMinus,
     statKey: 'not_registered_students',
     statLabel: 'Students',
@@ -63,7 +63,7 @@ const REPORT_CARDS = [
     filename: 'Complete_Student_Database.xlsx',
     title: '6. Complete Student Database',
     description:
-      'Entire master student database (Batch Number, Registration Number, Name, Gender, Section, DOB, Status).',
+      'Entire master student database (Registration Number, Name, Gender, Section, DOB, Status).',
     icon: Database,
     statKey: 'total_students',
     statLabel: 'Students',
@@ -137,7 +137,7 @@ export default function AdminReportsPage() {
             Excel Reports Center
           </h1>
           <p className="text-sm text-slate-500">
-            Seven separate live PostgreSQL Excel exports formatted with Batch Numbers, Registration Numbers, and Sections (A1–A6).
+            Seven separate live PostgreSQL Excel exports formatted with Registration Numbers and Sections (A1–A6).
           </p>
         </div>
 

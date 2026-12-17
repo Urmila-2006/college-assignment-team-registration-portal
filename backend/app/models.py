@@ -57,9 +57,6 @@ class Student(Base):
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
-    batch_number: Mapped[str] = mapped_column(
-        String(20), unique=True, nullable=False, index=True
-    )
     registration_number: Mapped[str] = mapped_column(
         String(32), unique=True, nullable=False, index=True
     )
