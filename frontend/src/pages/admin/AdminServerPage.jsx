@@ -34,8 +34,8 @@ export default function AdminServerPage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
   const [actionResult, setActionResult] = useState(null)
-  const [confirmStopOpen, setConfirmStopOpen] = useState(false)
-  const [pendingAction, setPendingAction] = useState(null) // 'START' | 'STOP' | null
+  const [confirmStopTarget, setConfirmStopTarget] = useState(null)
+  const [pendingAction, setPendingAction] = useState(null) // e.g. 'team_selection:START'
 
   const loadStatus = useCallback(async () => {
     setLoading(true)
@@ -54,12 +54,20 @@ export default function AdminServerPage() {
     loadStatus()
   }, [loadStatus])
 
-  const handleStartServer = async () => {
-    if (pendingAction || !statusData?.can_start) return
-    setPendingAction('START')
+  const handleStartServer = async (target = 'team_selection') => {
+    if (pendingAction) return
+    const canStart =
+      target === 'faculty_selection'
+        ? statusData?.faculty_can_start
+        : statusData?.can_start
+    if (!canStart) return
+    setPendingAction(`${target}:START`)
     setActionResult(null)
     try {
-      const res = await api.startAdminServer()
+      const res =
+        target === 'faculty_selection'
+          ? await api.startFacultySelectionServer()
+          : await api.startTeamSelectionServer()
       setActionResult({
         ok: res.ok,
         message: res.message,
@@ -76,23 +84,27 @@ export default function AdminServerPage() {
   }
 
   const handleConfirmedStop = async () => {
-    if (pendingAction) return
-    setPendingAction('STOP')
+    if (pendingAction || !confirmStopTarget) return
+    const target = confirmStopTarget
+    setPendingAction(`${target}:STOP`)
     setActionResult(null)
     try {
-      const res = await api.stopAdminServer()
+      const res =
+        target === 'faculty_selection'
+          ? await api.stopFacultySelectionServer()
+          : await api.stopTeamSelectionServer()
       setActionResult({
         ok: res.ok,
         message: res.message,
       })
-      setConfirmStopOpen(false)
+      setConfirmStopTarget(null)
       await loadStatus()
     } catch (err) {
       setActionResult({
         ok: false,
         message: err.message || 'Failed to stop the server.',
       })
-      setConfirmStopOpen(false)
+      setConfirmStopTarget(null)
     } finally {
       setPendingAction(null)
     }
@@ -102,13 +114,29 @@ export default function AdminServerPage() {
     return <AdminDashboardSkeleton />
   }
 
-  const rawStatus = (statusData?.portal_status || statusData?.status || 'RUNNING').toUpperCase()
+  const teamRawStatus = (
+    statusData?.team_selection_status ||
+    statusData?.portal_status ||
+    statusData?.status ||
+    'RUNNING'
+  ).toUpperCase()
+  const facultyRawStatus = (
+    statusData?.faculty_selection_status || 'RUNNING'
+  ).toUpperCase()
+
   const displayStatus =
-    pendingAction === 'START'
+    pendingAction === 'team_selection:START'
       ? 'STARTING'
-      : pendingAction === 'STOP'
+      : pendingAction === 'team_selection:STOP'
       ? 'STOPPING'
-      : rawStatus
+      : teamRawStatus
+
+  const facultyDisplayStatus =
+    pendingAction === 'faculty_selection:START'
+      ? 'STARTING'
+      : pendingAction === 'faculty_selection:STOP'
+      ? 'STOPPING'
+      : facultyRawStatus
 
   const badgeClass = STATUS_BADGE[displayStatus] || STATUS_BADGE.RUNNING
   const dotClass = STATUS_DOT[displayStatus] || STATUS_DOT.RUNNING
@@ -211,61 +239,120 @@ export default function AdminServerPage() {
             </div>
           </div>
 
-          {/* Start / Stop Controls Card */}
-          <div className="portal-card p-6 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <h2 className="text-base font-bold text-[#010D47]">
-                  Student Portal Availability Controls
-                </h2>
-                <p className="text-xs text-slate-600 mt-1">
-                  {statusData.message}
-                </p>
-              </div>
+          {/* Independent Start / Stop Controls Cards */}
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+            {[
+              {
+                key: 'team_selection',
+                title: 'Team Selection Server',
+                status: displayStatus,
+                canStart: statusData.can_start,
+                canStop: statusData.can_stop,
+                message: statusData.message,
+                lastStarted: statusData.last_started_at,
+                lastStopped: statusData.last_stopped_at,
+              },
+              {
+                key: 'faculty_selection',
+                title: 'Faculty Selection Server',
+                status: facultyDisplayStatus,
+                canStart: statusData.faculty_can_start,
+                canStop: statusData.faculty_can_stop,
+                message:
+                  statusData.faculty_message ||
+                  'Controls Faculty Selection and team allocation availability.',
+                lastStarted: statusData.faculty_last_started_at,
+                lastStopped: statusData.faculty_last_stopped_at,
+              },
+            ].map((srv) => {
+              const srvBadge = STATUS_BADGE[srv.status] || STATUS_BADGE.RUNNING
+              const srvDot = STATUS_DOT[srv.status] || STATUS_DOT.RUNNING
+              return (
+                <div key={srv.key} className="portal-card p-6 space-y-4">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="text-base font-bold text-[#010D47]">
+                          {srv.title}
+                        </h2>
+                        <span
+                          className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${srvBadge}`}
+                        >
+                          <span className={`h-2 w-2 rounded-full ${srvDot}`} />
+                          {srv.status}
+                        </span>
+                      </div>
+                      <p className="text-xs text-slate-600 mt-1">{srv.message}</p>
+                    </div>
+                  </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <button
-                  type="button"
-                  disabled={isBusy || !statusData.can_start}
-                  onClick={handleStartServer}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
-                >
-                  {pendingAction === 'START' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Play className="h-4 w-4" />
-                  )}
-                  Start Server
-                </button>
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                    <div className="text-[11px] text-slate-500 space-y-0.5">
+                      <p>
+                        Last Started:{' '}
+                        <strong className="text-[#010D47]">
+                          {srv.lastStarted
+                            ? new Date(srv.lastStarted).toLocaleString()
+                            : 'Not recorded'}
+                        </strong>
+                      </p>
+                      <p>
+                        Last Stopped:{' '}
+                        <strong className="text-[#010D47]">
+                          {srv.lastStopped
+                            ? new Date(srv.lastStopped).toLocaleString()
+                            : 'Not recorded'}
+                        </strong>
+                      </p>
+                    </div>
 
-                <button
-                  type="button"
-                  disabled={isBusy || !statusData.can_stop}
-                  onClick={() => setConfirmStopOpen(true)}
-                  className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-5 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
-                >
-                  {pendingAction === 'STOP' ? (
-                    <Loader2 className="h-4 w-4 animate-spin" />
-                  ) : (
-                    <Square className="h-4 w-4" />
-                  )}
-                  Stop Server
-                </button>
-              </div>
-            </div>
+                    <div className="flex flex-wrap items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={isBusy || !srv.canStart}
+                        onClick={() => handleStartServer(srv.key)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xs hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
+                      >
+                        {pendingAction === `${srv.key}:START` ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Play className="h-4 w-4" />
+                        )}
+                        Start Server
+                      </button>
 
-            <div className="flex flex-wrap gap-3 pt-3 border-t border-slate-200 text-xs">
-              <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 font-semibold text-emerald-800">
-                <ShieldCheck className="h-3.5 w-3.5" />
-                PostgreSQL &amp; Admin Portal Always Protected
+                      <button
+                        type="button"
+                        disabled={isBusy || !srv.canStop}
+                        onClick={() => setConfirmStopTarget(srv.key)}
+                        className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xs hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
+                      >
+                        {pendingAction === `${srv.key}:STOP` ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Square className="h-4 w-4" />
+                        )}
+                        Stop Server
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )
+            })}
+          </div>
+
+          {/* Protection Badges */}
+          <div className="portal-card p-4 flex flex-wrap gap-3 text-xs">
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-100 px-3 py-1 font-semibold text-emerald-800">
+              <ShieldCheck className="h-3.5 w-3.5" />
+              PostgreSQL &amp; Admin Portal Always Protected
+            </span>
+            {statusData.updated_by && (
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F7FC] border border-slate-200 px-3 py-1 font-semibold text-[#010D47]">
+                <UserCheck className="h-3.5 w-3.5 text-[#010D47]" />
+                Last Updated By: {statusData.updated_by}
               </span>
-              {statusData.updated_by && (
-                <span className="inline-flex items-center gap-1.5 rounded-full bg-[#F5F7FC] border border-slate-200 px-3 py-1 font-semibold text-[#010D47]">
-                  <UserCheck className="h-3.5 w-3.5 text-[#010D47]" />
-                  Last Updated By: {statusData.updated_by}
-                </span>
-              )}
-            </div>
+            )}
           </div>
 
           {/* Audit Log Table */}
@@ -334,15 +421,25 @@ export default function AdminServerPage() {
       )}
 
       <ConfirmDialog
-        open={confirmStopOpen}
-        title="Confirm Stopping Student Portal?"
-        message="Are you sure you want to stop the server? Students will no longer be able to access the Student Portal."
-        confirmText={pendingAction === 'STOP' ? 'Stopping...' : 'Yes, Stop Server'}
+        open={Boolean(confirmStopTarget)}
+        title={
+          confirmStopTarget === 'faculty_selection'
+            ? 'Confirm Stopping Faculty Selection Server?'
+            : 'Confirm Stopping Team Selection Server?'
+        }
+        message={
+          confirmStopTarget === 'faculty_selection'
+            ? 'Are you sure you want to stop the Faculty Selection Server? Faculty selection and team allocation operations will be disabled.'
+            : 'Are you sure you want to stop the Team Selection Server? Students will no longer be able to access the Student Portal.'
+        }
+        confirmText={
+          pendingAction?.endsWith(':STOP') ? 'Stopping...' : 'Yes, Stop Server'
+        }
         onConfirm={handleConfirmedStop}
         onCancel={() => {
-          if (!pendingAction) setConfirmStopOpen(false)
+          if (!pendingAction) setConfirmStopTarget(null)
         }}
-        loading={pendingAction === 'STOP'}
+        loading={Boolean(pendingAction?.endsWith(':STOP'))}
       />
     </div>
   )

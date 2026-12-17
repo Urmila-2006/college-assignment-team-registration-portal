@@ -17,6 +17,7 @@ from app.services.validation import (
     VALID_GENDERS,
     VALID_SECTIONS,
     build_terms_confirmation_text,
+    get_group_for_section,
     is_valid_email,
     is_valid_github_profile_url,
     is_valid_linkedin_profile_url,
@@ -625,6 +626,8 @@ class AdminDashboardStats(BaseModel):
     students_not_registered: int
     total_registered_students: int
     portal_status: str = "RUNNING"
+    team_selection_status: str = "RUNNING"
+    faculty_selection_status: str = "RUNNING"
     email_sent_count: int = 0
     email_failed_count: int = 0
     email_pending_count: int = 0
@@ -639,6 +642,10 @@ class PortalAvailabilityResponse(BaseModel):
     portal_status: str
     available: bool
     message: str | None = None
+    team_selection_status: str = "RUNNING"
+    faculty_selection_status: str = "RUNNING"
+    faculty_selection_available: bool = True
+    faculty_selection_message: str | None = None
 
 
 class ServerAuditLogItem(BaseModel):
@@ -655,10 +662,14 @@ class ServerAuditLogItem(BaseModel):
 class ServerStatusResponse(BaseModel):
     status: str
     portal_status: str
+    team_selection_status: str = "RUNNING"
+    faculty_selection_status: str = "RUNNING"
     health_status: str
     configured: bool
     can_start: bool = True
     can_stop: bool
+    faculty_can_start: bool = True
+    faculty_can_stop: bool = True
     can_start_independently: bool
     provider: str = "Application Controller"
     environment_configured: bool
@@ -667,11 +678,14 @@ class ServerStatusResponse(BaseModel):
     database_protected: bool
     last_started_at: datetime | None = None
     last_stopped_at: datetime | None = None
+    faculty_last_started_at: datetime | None = None
+    faculty_last_stopped_at: datetime | None = None
     updated_at: datetime | None = None
     updated_by: str | None = None
     active_deployment_id: str | None = None
     active_deployment_status: str | None = None
     message: str
+    faculty_message: str = ""
     limitation_notice: str | None = None
     audit_logs: list[ServerAuditLogItem] = []
 
@@ -681,6 +695,9 @@ class ServerActionResponse(BaseModel):
     action: str
     status: str
     message: str
+    server_target: str = "team_selection"
+    team_selection_status: str | None = None
+    faculty_selection_status: str | None = None
     deployment_id: str | None = None
     timestamp: datetime
 
@@ -714,6 +731,9 @@ class FacultySummaryItem(BaseModel):
     four_p_teams: int = 0
     total_teams: int = 0
     total_students: int = 0
+    max_teams: int = 4
+    allocated_teams: int = 0
+    remaining_slots: int = 4
     subjects: list[FacultySubjectItem] = []
     created_at: datetime
     updated_at: datetime
@@ -752,6 +772,7 @@ class FacultyCreateRequest(BaseModel):
     email: EmailStr | None = None
     mobile: str | None = Field(default=None, max_length=20)
     status: Literal["Active", "Inactive"] = "Active"
+    max_teams: int = Field(default=4, ge=0, le=50)
     subjects: list[FacultySubjectItem] = []
 
     @field_validator("faculty_code")
@@ -823,6 +844,7 @@ class FacultyUpdateRequest(BaseModel):
     two_p_teams: int | None = Field(default=None, ge=0, le=999)
     three_p_teams: int | None = Field(default=None, ge=0, le=999)
     four_p_teams: int | None = Field(default=None, ge=0, le=999)
+    max_teams: int | None = Field(default=None, ge=0, le=50)
 
     @field_validator("name")
     @classmethod
@@ -870,6 +892,7 @@ class FacultyTeamCountsUpdateRequest(BaseModel):
     two_p_teams: int = Field(..., ge=0, le=999)
     three_p_teams: int = Field(..., ge=0, le=999)
     four_p_teams: int = Field(..., ge=0, le=999)
+    max_teams: int | None = Field(default=None, ge=0, le=50)
 
 
 class FacultyTeamAssignRequest(BaseModel):
@@ -921,3 +944,46 @@ class FacultyDashboardOverview(BaseModel):
     faculty_without_teams: list[FacultySummaryItem] = []
     faculty_workload: list[FacultySummaryItem] = []
     missing_serial_numbers: list[int] = []
+
+
+class FacultyGuideOptionItem(BaseModel):
+    id: int
+    faculty_code: str
+    original_serial_number: int
+    name: str
+    department: str
+    designation: str | None = None
+    max_teams: int
+    allocated_teams: int
+    remaining_slots: int
+    is_full: bool
+
+
+class FacultyGuideSelectionInfo(BaseModel):
+    team_number: str
+    team_size: int
+    faculty_id: int
+    faculty_name: str
+    faculty_department: str
+    faculty_designation: str | None = None
+    allocated_at: datetime
+    members: list[TeamMemberResponse] = []
+
+
+class StudentFacultyGuideStatusResponse(BaseModel):
+    server_available: bool
+    already_selected: bool
+    message: str | None = None
+    team: TeamResponse
+    selection: FacultyGuideSelectionInfo | None = None
+    faculties: list[FacultyGuideOptionItem] = []
+
+
+class StudentFacultyGuideSelectRequest(BaseModel):
+    faculty_id: int = Field(..., ge=1)
+
+
+class StudentFacultyGuideSelectResponse(BaseModel):
+    ok: bool = True
+    message: str
+    selection: FacultyGuideSelectionInfo

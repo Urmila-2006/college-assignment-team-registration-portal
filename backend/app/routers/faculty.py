@@ -24,6 +24,7 @@ from app.schemas import (
     FacultyUpdateRequest,
 )
 from app.services.faculty_import_service import import_faculty_from_excel
+from app.services.server_management_service import ensure_faculty_selection_available
 from app.services.faculty_report_service import (
     FACULTY_REPORT_DEFINITIONS,
     build_faculty_report_pdf,
@@ -190,6 +191,7 @@ def admin_assign_team_to_faculty(
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
+    ensure_faculty_selection_available(db)
     return assign_team_to_faculty(db, payload, admin)
 
 
@@ -203,6 +205,7 @@ def admin_reassign_team(
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
+    ensure_faculty_selection_available(db)
     return reassign_team_to_faculty(db, team_id, payload, admin)
 
 
@@ -216,6 +219,7 @@ def admin_unallocate_team(
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
+    ensure_faculty_selection_available(db)
     return unallocate_team_from_faculty(db, team_id, admin, reason=reason)
 
 
@@ -313,6 +317,7 @@ def admin_reset_faculty_team_counts(
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
+    ensure_faculty_selection_available(db)
     return reset_all_faculty_team_counts(db, admin)
 
 
@@ -350,6 +355,7 @@ def admin_update_faculty_team_counts(
     admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
+    ensure_faculty_selection_available(db)
     return update_faculty_team_counts(db, faculty_id, payload, admin)
 
 

@@ -4,11 +4,14 @@ import {
   FileSpreadsheet,
   GraduationCap,
   Layers,
+  Loader2,
   Mail,
+  Play,
   RefreshCw,
   Send,
   Server,
   ShieldCheck,
+  Square,
   Upload,
   UserCheck,
   UserMinus,
@@ -32,17 +35,87 @@ export default function AdminDashboardPage() {
   const [testEmailAddress, setTestEmailAddress] = useState('')
   const [testingSmtp, setTestingSmtp] = useState(false)
   const [smtpFeedback, setSmtpFeedback] = useState(null)
+  const [serverStatus, setServerStatus] = useState(null)
+  const [serverActionKey, setServerActionKey] = useState('')
+  const [serverFeedback, setServerFeedback] = useState(null)
+  const [confirmStopTarget, setConfirmStopTarget] = useState(null)
 
   const loadStats = useCallback(() => {
     setLoading(true)
-    Promise.all([api.getAdminStats(), api.getFacultyOverview().catch(() => null)])
-      .then(([stData, facData]) => {
+    Promise.all([
+      api.getAdminStats(),
+      api.getFacultyOverview().catch(() => null),
+      api.getAdminServerStatus().catch(() => null),
+    ])
+      .then(([stData, facData, srvData]) => {
         setStats(stData)
         setFacultyOverview(facData)
+        if (srvData) setServerStatus(srvData)
       })
       .catch((err) => setError(err.message || 'Failed to load dashboard statistics.'))
       .finally(() => setLoading(false))
   }, [])
+
+  const refreshServerStatus = async () => {
+    const srvData = await api.getAdminServerStatus().catch(() => null)
+    if (srvData) {
+      setServerStatus(srvData)
+      setStats((prev) =>
+        prev
+          ? {
+              ...prev,
+              portal_status: srvData.team_selection_status || srvData.portal_status,
+              team_selection_status: srvData.team_selection_status || srvData.portal_status,
+              faculty_selection_status: srvData.faculty_selection_status || 'RUNNING',
+            }
+          : prev
+      )
+    }
+  }
+
+  const handleStartServerTarget = async (target) => {
+    setServerActionKey(`${target}:start`)
+    setServerFeedback(null)
+    try {
+      const res =
+        target === 'faculty_selection'
+          ? await api.startFacultySelectionServer()
+          : await api.startTeamSelectionServer()
+      setServerFeedback({ ok: true, message: res.message })
+      await refreshServerStatus()
+    } catch (err) {
+      setServerFeedback({
+        ok: false,
+        message: err.message || 'Failed to start server.',
+      })
+    } finally {
+      setServerActionKey('')
+    }
+  }
+
+  const handleConfirmedStopTarget = async () => {
+    if (!confirmStopTarget) return
+    const target = confirmStopTarget
+    setServerActionKey(`${target}:stop`)
+    setServerFeedback(null)
+    try {
+      const res =
+        target === 'faculty_selection'
+          ? await api.stopFacultySelectionServer()
+          : await api.stopTeamSelectionServer()
+      setServerFeedback({ ok: true, message: res.message })
+      setConfirmStopTarget(null)
+      await refreshServerStatus()
+    } catch (err) {
+      setServerFeedback({
+        ok: false,
+        message: err.message || 'Failed to stop server.',
+      })
+      setConfirmStopTarget(null)
+    } finally {
+      setServerActionKey('')
+    }
+  }
 
   useEffect(() => {
     loadStats()
@@ -220,6 +293,145 @@ export default function AdminDashboardPage() {
           />
         </div>
       </div>
+
+      {/* Independent Server Controls: Team Selection Server & Faculty Selection Server */}
+      {(() => {
+        const teamStatus = (
+          serverStatus?.team_selection_status ||
+          serverStatus?.portal_status ||
+          stats.team_selection_status ||
+          stats.portal_status ||
+          'RUNNING'
+        ).toUpperCase()
+        const facultyStatus = (
+          serverStatus?.faculty_selection_status ||
+          stats.faculty_selection_status ||
+          'RUNNING'
+        ).toUpperCase()
+
+        const serverCards = [
+          {
+            key: 'team_selection',
+            title: 'Team Selection Server',
+            description:
+              'Controls Student Portal login, team formation, and team registration/modification APIs.',
+            status: teamStatus,
+            lastStarted: serverStatus?.last_started_at,
+            lastStopped: serverStatus?.last_stopped_at,
+          },
+          {
+            key: 'faculty_selection',
+            title: 'Faculty Selection Server',
+            description:
+              'Controls Faculty Selection, team allocation, and editable faculty team count operations.',
+            status: facultyStatus,
+            lastStarted: serverStatus?.faculty_last_started_at,
+            lastStopped: serverStatus?.faculty_last_stopped_at,
+          },
+        ]
+
+        return (
+          <div className="space-y-3">
+            {serverFeedback && (
+              <AlertBanner type={serverFeedback.ok ? 'success' : 'error'}>
+                {serverFeedback.message}
+              </AlertBanner>
+            )}
+            <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+              {serverCards.map((srv) => {
+                const isRunning = srv.status === 'RUNNING'
+                const isStopped = srv.status === 'STOPPED'
+                const isBusy = serverActionKey.startsWith(`${srv.key}:`)
+                return (
+                  <div key={srv.key} className="portal-card p-5 space-y-4">
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-[#010D47] text-[#00FFFF]">
+                          <Server className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h2 className="text-base font-bold text-[#010D47]">
+                              {srv.title}
+                            </h2>
+                            <span
+                              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${
+                                isRunning
+                                  ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                                  : 'bg-red-100 text-red-800 border-red-200'
+                              }`}
+                            >
+                              <span
+                                className={`h-2 w-2 rounded-full ${
+                                  isRunning ? 'bg-emerald-600' : 'bg-red-600'
+                                }`}
+                              />
+                              {isRunning ? 'Running' : 'Stopped'}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-slate-500">
+                            {srv.description}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                      <div className="text-[11px] text-slate-500 space-y-0.5">
+                        <p>
+                          Last Started:{' '}
+                          <strong className="text-[#010D47]">
+                            {srv.lastStarted
+                              ? new Date(srv.lastStarted).toLocaleString()
+                              : 'Not recorded'}
+                          </strong>
+                        </p>
+                        <p>
+                          Last Stopped:{' '}
+                          <strong className="text-[#010D47]">
+                            {srv.lastStopped
+                              ? new Date(srv.lastStopped).toLocaleString()
+                              : 'Not recorded'}
+                          </strong>
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={Boolean(serverActionKey) || isRunning}
+                          onClick={() => handleStartServerTarget(srv.key)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xs hover:bg-emerald-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
+                        >
+                          {isBusy && serverActionKey.endsWith(':start') ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Play className="h-4 w-4" />
+                          )}
+                          Start Server
+                        </button>
+                        <button
+                          type="button"
+                          disabled={Boolean(serverActionKey) || isStopped}
+                          onClick={() => setConfirmStopTarget(srv.key)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-red-600 px-4 py-2 text-xs sm:text-sm font-bold text-white shadow-xs hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
+                        >
+                          {isBusy && serverActionKey.endsWith(':stop') ? (
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <Square className="h-4 w-4" />
+                          )}
+                          Stop Server
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                )
+              })}
+            </div>
+          </div>
+        )
+      })()}
 
       {/* Confirmation Email Delivery & Gmail SMTP Test */}
       <div className="portal-card p-6 space-y-4">
@@ -505,6 +717,27 @@ export default function AdminDashboardPage() {
           if (!sendingAllEmails) setConfirmSendAllOpen(false)
         }}
         loading={sendingAllEmails}
+      />
+      <ConfirmDialog
+        open={Boolean(confirmStopTarget)}
+        title={
+          confirmStopTarget === 'faculty_selection'
+            ? 'Confirm Stopping Faculty Selection Server?'
+            : 'Confirm Stopping Team Selection Server?'
+        }
+        message={
+          confirmStopTarget === 'faculty_selection'
+            ? 'Are you sure you want to stop the Faculty Selection Server? Faculty selection and team allocation operations will be disabled until restarted.'
+            : 'Are you sure you want to stop the Team Selection Server? Students will no longer be able to log in or register/modify teams.'
+        }
+        confirmText={
+          serverActionKey.endsWith(':stop') ? 'Stopping...' : 'Yes, Stop Server'
+        }
+        onConfirm={handleConfirmedStopTarget}
+        onCancel={() => {
+          if (!serverActionKey) setConfirmStopTarget(null)
+        }}
+        loading={serverActionKey.endsWith(':stop')}
       />
     </div>
   )

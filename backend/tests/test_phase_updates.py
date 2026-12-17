@@ -860,6 +860,10 @@ def test_phase6_server_start_stop_control_and_security(isolated_env):
         "portal_status": "RUNNING",
         "available": True,
         "message": None,
+        "team_selection_status": "RUNNING",
+        "faculty_selection_status": "RUNNING",
+        "faculty_selection_available": True,
+        "faculty_selection_message": None,
     }
 
     # 2. Unauthorized users & students cannot access or modify server control
@@ -924,6 +928,10 @@ def test_phase6_server_start_stop_control_and_security(isolated_env):
         "portal_status": "STOPPED",
         "available": False,
         "message": maintenance_msg,
+        "team_selection_status": "STOPPED",
+        "faculty_selection_status": "RUNNING",
+        "faculty_selection_available": True,
+        "faculty_selection_message": None,
     }
 
     blocked_login = client.post(

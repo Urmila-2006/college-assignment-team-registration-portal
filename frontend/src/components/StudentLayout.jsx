@@ -38,6 +38,7 @@ export default function StudentLayout() {
   const navItems = user?.has_submitted_team
     ? [
         { to: '/status', label: 'Team Status', icon: CheckCircle2 },
+        { to: '/faculty-guide', label: 'Faculty Guide', icon: GraduationCap },
         { to: '/terms', label: 'Terms & Conditions', icon: FileCheck2 },
       ]
     : [

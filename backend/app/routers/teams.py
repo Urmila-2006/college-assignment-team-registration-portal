@@ -11,12 +11,19 @@ from app.rate_limit import rate_limit
 from app.schemas import (
     CheckContactRequest,
     CheckContactResponse,
+    StudentFacultyGuideSelectRequest,
+    StudentFacultyGuideSelectResponse,
+    StudentFacultyGuideStatusResponse,
     TeamResponse,
     TeamSubmitRequest,
     VerifyMemberRequest,
     VerifyMemberResponse,
 )
 from app.services.email_service import ensure_team_email_logs
+from app.services.faculty_service import (
+    get_student_faculty_guide_status,
+    select_student_faculty_guide,
+)
 from app.services.team_service import (
     check_contact_uniqueness,
     get_student_team,
@@ -142,3 +149,47 @@ def get_my_team(
             detail="No submitted team found for your account.",
         )
     return serialize_team(team)
+
+
+@router.get(
+    "/faculty-guide",
+    response_model=StudentFacultyGuideStatusResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "general_read",
+                settings.RATE_LIMIT_GENERAL_USER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def get_faculty_guide_status(
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return get_student_faculty_guide_status(db, student)
+
+
+@router.post(
+    "/faculty-guide",
+    response_model=StudentFacultyGuideSelectResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "faculty_guide_select",
+                settings.RATE_LIMIT_SUBMIT_TEAM_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def submit_faculty_guide_selection(
+    payload: StudentFacultyGuideSelectRequest,
+    student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return select_student_faculty_guide(db, student, payload.faculty_id)

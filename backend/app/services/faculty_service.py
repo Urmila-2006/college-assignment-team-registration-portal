@@ -15,6 +15,7 @@ from app.models import (
     FacultyAuditLog,
     FacultySubjectAllocation,
     FacultyTeamAllocation,
+    Student,
     Team,
     TeamMember,
 )
@@ -24,15 +25,24 @@ from app.schemas import (
     FacultyCreateRequest,
     FacultyDashboardOverview,
     FacultyDetailResponse,
+    FacultyGuideOptionItem,
+    FacultyGuideSelectionInfo,
     FacultySubjectItem,
     FacultySummaryItem,
     FacultyTeamAssignRequest,
     FacultyTeamCountsUpdateRequest,
     FacultyTeamReassignRequest,
     FacultyUpdateRequest,
+    StudentFacultyGuideSelectResponse,
+    StudentFacultyGuideStatusResponse,
     TeamMemberResponse,
 )
 from app.services.faculty_import_service import detect_missing_serial_numbers
+from app.services.server_management_service import (
+    ensure_faculty_selection_available,
+    get_portal_availability,
+)
+from app.services.team_service import get_student_team, serialize_team
 from app.services.validation import format_cgpa_display
 
 
@@ -67,11 +77,14 @@ def _serialize_faculty_summary(
     fac: Faculty, counts: tuple[int, int, int] = (0, 0, 0)
 ) -> FacultySummaryItem:
     c2_alloc, c3_alloc, c4_alloc = counts
+    allocated_teams = c2_alloc + c3_alloc + c4_alloc
     c2 = fac.two_p_teams_count if fac.two_p_teams_count is not None else c2_alloc
     c3 = fac.three_p_teams_count if fac.three_p_teams_count is not None else c3_alloc
     c4 = fac.four_p_teams_count if fac.four_p_teams_count is not None else c4_alloc
     total_teams = c2 + c3 + c4
     total_students = (2 * c2) + (3 * c3) + (4 * c4)
+    max_teams = int(fac.max_teams if fac.max_teams is not None else 4)
+    remaining_slots = max(0, max_teams - allocated_teams)
     return FacultySummaryItem(
         id=fac.id,
         faculty_code=fac.faculty_code,
@@ -92,6 +105,9 @@ def _serialize_faculty_summary(
         four_p_teams=c4,
         total_teams=total_teams,
         total_students=total_students,
+        max_teams=max_teams,
+        allocated_teams=allocated_teams,
+        remaining_slots=remaining_slots,
         subjects=[
             FacultySubjectItem(
                 id=s.id,
@@ -340,6 +356,7 @@ def create_faculty(
         email=payload.email,
         mobile=payload.mobile,
         status=payload.status,
+        max_teams=payload.max_teams,
     )
     db.add(fac)
     try:
@@ -428,6 +445,8 @@ def update_faculty(
         fac.three_p_teams_count = int(payload.three_p_teams)
     if payload.four_p_teams is not None:
         fac.four_p_teams_count = int(payload.four_p_teams)
+    if payload.max_teams is not None:
+        fac.max_teams = int(payload.max_teams)
 
     if payload.subjects is not None:
         db.execute(
@@ -497,6 +516,8 @@ def update_faculty_team_counts(
     fac.two_p_teams_count = int(payload.two_p_teams)
     fac.three_p_teams_count = int(payload.three_p_teams)
     fac.four_p_teams_count = int(payload.four_p_teams)
+    if payload.max_teams is not None:
+        fac.max_teams = int(payload.max_teams)
 
     total_teams = fac.two_p_teams_count + fac.three_p_teams_count + fac.four_p_teams_count
     total_students = (
@@ -1061,4 +1082,208 @@ def get_faculty_dashboard_overview(db: Session) -> FacultyDashboardOverview:
         faculty_without_teams=without_teams,
         faculty_workload=workload_sorted,
         missing_serial_numbers=missing_serials,
+    )
+
+
+def _build_selection_info(team: Team, alloc: FacultyTeamAllocation, fac: Faculty) -> FacultyGuideSelectionInfo:
+    team_resp = serialize_team(team)
+    return FacultyGuideSelectionInfo(
+        team_number=team.team_number,
+        team_size=team.team_size,
+        faculty_id=fac.id,
+        faculty_name=fac.name,
+        faculty_department=fac.department,
+        faculty_designation=fac.designation,
+        allocated_at=alloc.allocated_at,
+        members=team_resp.members,
+    )
+
+
+def get_student_faculty_guide_status(
+    db: Session, student: Student
+) -> StudentFacultyGuideStatusResponse:
+    """Return Faculty Guide Selection status, locked selection (if any), and eligible faculty options."""
+    team = get_student_team(db, student.id)
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No registered team found for your account. Please complete team registration first.",
+        )
+
+    team_resp = serialize_team(team)
+    existing_alloc = (
+        db.query(FacultyTeamAllocation)
+        .options(joinedload(FacultyTeamAllocation.faculty))
+        .filter(FacultyTeamAllocation.team_id == team.id)
+        .first()
+    )
+
+    availability = get_portal_availability(db)
+    server_available = availability.faculty_selection_available
+
+    if existing_alloc is not None and existing_alloc.faculty is not None:
+        return StudentFacultyGuideStatusResponse(
+            server_available=server_available,
+            already_selected=True,
+            message="Faculty Guide Successfully Selected!",
+            team=team_resp,
+            selection=_build_selection_info(team, existing_alloc, existing_alloc.faculty),
+            faculties=[],
+        )
+
+    if not server_available:
+        return StudentFacultyGuideStatusResponse(
+            server_available=False,
+            already_selected=False,
+            message=(
+                "Faculty guide selection has not been started by the college administration. "
+                "Please wait. Once the Faculty Selection Server is activated, the administration will notify you."
+            ),
+            team=team_resp,
+            selection=None,
+            faculties=[],
+        )
+
+    active_faculties = (
+        db.query(Faculty)
+        .filter(Faculty.status == "Active", Faculty.max_teams > 0)
+        .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
+        .all()
+    )
+    alloc_counts_rows = (
+        db.query(FacultyTeamAllocation.faculty_id, func.count(FacultyTeamAllocation.id))
+        .group_by(FacultyTeamAllocation.faculty_id)
+        .all()
+    )
+    alloc_map = {int(fid): int(cnt) for fid, cnt in alloc_counts_rows}
+
+    options: list[FacultyGuideOptionItem] = []
+    for fac in active_faculties:
+        allocated = alloc_map.get(fac.id, 0)
+        max_t = int(fac.max_teams if fac.max_teams is not None else 4)
+        remaining = max(0, max_t - allocated)
+        options.append(
+            FacultyGuideOptionItem(
+                id=fac.id,
+                faculty_code=fac.faculty_code,
+                original_serial_number=fac.original_serial_number,
+                name=fac.name,
+                department=fac.department,
+                designation=fac.designation,
+                max_teams=max_t,
+                allocated_teams=allocated,
+                remaining_slots=remaining,
+                is_full=(allocated >= max_t),
+            )
+        )
+
+    return StudentFacultyGuideStatusResponse(
+        server_available=True,
+        already_selected=False,
+        message=None,
+        team=team_resp,
+        selection=None,
+        faculties=options,
+    )
+
+
+def select_student_faculty_guide(
+    db: Session, student: Student, faculty_id: int
+) -> StudentFacultyGuideSelectResponse:
+    """Transactionally lock Team & Faculty rows, validate capacity & server status, and record selection."""
+    ensure_faculty_selection_available(db)
+
+    team = get_student_team(db, student.id)
+    if team is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No registered team found for your account. Please complete team registration first.",
+        )
+
+    # Lock Team and Faculty rows to prevent duplicate submissions or concurrent over-allocation
+    locked_team = (
+        db.execute(select(Team).where(Team.id == team.id).with_for_update())
+        .scalars()
+        .first()
+    )
+    if locked_team is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Team not found.")
+
+    existing = (
+        db.query(FacultyTeamAllocation)
+        .filter(FacultyTeamAllocation.team_id == locked_team.id)
+        .first()
+    )
+    if existing is not None:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your team has already selected a faculty guide. Selection is locked.",
+        )
+
+    fac = (
+        db.execute(select(Faculty).where(Faculty.id == faculty_id).with_for_update())
+        .scalars()
+        .first()
+    )
+    if fac is None:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Selected faculty member was not found.",
+        )
+    if fac.status != "Active":
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Selected faculty member is currently inactive and unavailable for selection.",
+        )
+
+    max_t = int(fac.max_teams if fac.max_teams is not None else 4)
+    current_allocated = (
+        db.query(func.count(FacultyTeamAllocation.id))
+        .filter(FacultyTeamAllocation.faculty_id == fac.id)
+        .scalar()
+        or 0
+    )
+    if int(current_allocated) >= max_t:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Allocation Full: This faculty member has reached maximum team capacity. Please select another faculty guide.",
+        )
+
+    alloc = FacultyTeamAllocation(
+        faculty_id=fac.id,
+        team_id=locked_team.id,
+        allocated_by=f"student:{student.registration_number}",
+    )
+    db.add(alloc)
+    db.add(
+        AllocationHistory(
+            team_id=locked_team.id,
+            team_number=locked_team.team_number,
+            previous_faculty_id=None,
+            new_faculty_id=fac.id,
+            action="ALLOCATE",
+            reason="Student portal faculty guide selection",
+            changed_by=student.registration_number,
+        )
+    )
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Your team has already selected a faculty guide.",
+        ) from exc
+
+    db.refresh(alloc)
+    _invalidate_faculty_caches()
+
+    return StudentFacultyGuideSelectResponse(
+        ok=True,
+        message="Faculty Guide Successfully Selected!",
+        selection=_build_selection_info(team, alloc, fac),
     )

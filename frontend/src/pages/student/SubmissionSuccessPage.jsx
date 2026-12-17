@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Award, CheckCircle2, Lock, ArrowRight } from 'lucide-react'
+import { Award, CheckCircle2, GraduationCap, Lock, ArrowRight } from 'lucide-react'
 import { api } from '../../services/api'
 import { useTeamDraft } from '../../context/TeamDraftContext'
 import StepProgress from '../../components/StepProgress'
@@ -71,11 +71,29 @@ export default function SubmissionSuccessPage() {
             </span>
           </div>
 
-          <div className="flex justify-center">
-            <Link to="/status" className="btn-primary py-3 px-6">
-              View Full Team Registration Status
-              <ArrowRight className="h-4 w-4" />
-            </Link>
+          <div className="rounded-2xl border border-[#010D47]/20 bg-[#F5F7FC] p-5 space-y-3">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#010D47] text-[#00FFFF]">
+                <GraduationCap className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-extrabold text-[#010D47]">
+                  Faculty Guide Selection Will Be Available Soon!
+                </h2>
+                <p className="mt-1 text-xs sm:text-sm text-slate-600">
+                  Your team registration is successful. Faculty guide selection will be enabled by the college administration. Please wait for further instructions.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center justify-end gap-3 pt-1">
+              <Link to="/status" className="btn-secondary py-2.5 px-5 text-xs sm:text-sm">
+                View Full Team Registration Status
+              </Link>
+              <Link to="/faculty-guide" className="btn-primary py-2.5 px-6 text-xs sm:text-sm">
+                Next
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </div>
           </div>
         </div>
       </div>

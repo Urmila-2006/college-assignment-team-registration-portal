@@ -16,6 +16,7 @@ const TeamReviewPage = lazy(() => import('./pages/student/TeamReviewPage'))
 const TermsPage = lazy(() => import('./pages/student/TermsPage'))
 const SubmissionSuccessPage = lazy(() => import('./pages/student/SubmissionSuccessPage'))
 const TeamStatusPage = lazy(() => import('./pages/student/TeamStatusPage'))
+const FacultyGuidePage = lazy(() => import('./pages/student/FacultyGuidePage'))
 
 const AdminLoginPage = lazy(() => import('./pages/admin/AdminLoginPage'))
 const AdminDashboardPage = lazy(() => import('./pages/admin/AdminDashboardPage'))
@@ -118,6 +119,7 @@ export default function App() {
               <Route path="/terms" element={<TermsPage />} />
               <Route path="/register/success" element={<SubmissionSuccessPage />} />
               <Route path="/status" element={<TeamStatusPage />} />
+              <Route path="/faculty-guide" element={<FacultyGuidePage />} />
             </Route>
 
             {/* Authenticated Admin Routes (Left Vertical Sidebar Layout) */}

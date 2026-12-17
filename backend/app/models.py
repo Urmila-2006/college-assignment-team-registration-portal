@@ -386,6 +386,10 @@ class PortalServerConfig(Base):
             "portal_status IN ('RUNNING', 'STOPPED', 'STARTING', 'STOPPING')",
             name="ck_portal_server_config_status",
         ),
+        CheckConstraint(
+            "faculty_selection_status IN ('RUNNING', 'STOPPED', 'STARTING', 'STOPPING')",
+            name="ck_portal_server_config_faculty_status",
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
@@ -396,6 +400,15 @@ class PortalServerConfig(Base):
         DateTime(timezone=True), nullable=True
     )
     last_stopped_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    faculty_selection_status: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="RUNNING", server_default=text("'RUNNING'")
+    )
+    faculty_last_started_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    faculty_last_stopped_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     updated_at: Mapped[datetime] = mapped_column(
@@ -425,6 +438,10 @@ class Faculty(Base):
         CheckConstraint(
             "four_p_teams_count IS NULL OR four_p_teams_count >= 0",
             name="ck_faculties_four_p_count",
+        ),
+        CheckConstraint(
+            "max_teams >= 0",
+            name="ck_faculties_max_teams",
         ),
         Index(
             "uq_faculties_email_lower_not_null",
@@ -467,6 +484,9 @@ class Faculty(Base):
     two_p_teams_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     three_p_teams_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     four_p_teams_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    max_teams: Mapped[int] = mapped_column(
+        Integer, nullable=False, default=4, server_default=text("4")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

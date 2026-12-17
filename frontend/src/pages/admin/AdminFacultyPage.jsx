@@ -469,12 +469,12 @@ export default function AdminFacultyPage() {
     setError('')
     setNotice('')
     try {
-      const res = await api.startAdminServer()
-      setNotice(res.message || 'Server started successfully. Student Portal is now available.')
+      const res = await api.startFacultySelectionServer()
+      setNotice(res.message || 'Faculty Selection Server started successfully.')
       const updated = await api.getAdminServerStatus().catch(() => null)
       if (updated) setServerStatus(updated)
     } catch (err) {
-      setError(err.message || 'Failed to start Student Portal access.')
+      setError(err.message || 'Failed to start Faculty Selection Server.')
     } finally {
       setServerActionLoading(false)
     }
@@ -485,13 +485,13 @@ export default function AdminFacultyPage() {
     setError('')
     setNotice('')
     try {
-      const res = await api.stopAdminServer()
-      setNotice(res.message || 'Server stopped successfully. Student Portal access has been disabled.')
+      const res = await api.stopFacultySelectionServer()
+      setNotice(res.message || 'Faculty Selection Server stopped successfully.')
       setConfirmStopServerOpen(false)
       const updated = await api.getAdminServerStatus().catch(() => null)
       if (updated) setServerStatus(updated)
     } catch (err) {
-      setError(err.message || 'Failed to stop Student Portal access.')
+      setError(err.message || 'Failed to stop Faculty Selection Server.')
       setConfirmStopServerOpen(false)
     } finally {
       setServerActionLoading(false)
@@ -539,25 +539,33 @@ export default function AdminFacultyPage() {
     const twoP = draft?.two_p_teams !== undefined ? Number(draft.two_p_teams) : Number(f.two_p_teams || 0)
     const threeP = draft?.three_p_teams !== undefined ? Number(draft.three_p_teams) : Number(f.three_p_teams || 0)
     const fourP = draft?.four_p_teams !== undefined ? Number(draft.four_p_teams) : Number(f.four_p_teams || 0)
+    const maxTeams = draft?.max_teams !== undefined ? Number(draft.max_teams) : Number(f.max_teams ?? 4)
     const safe2 = Number.isFinite(twoP) && twoP >= 0 ? Math.floor(twoP) : 0
     const safe3 = Number.isFinite(threeP) && threeP >= 0 ? Math.floor(threeP) : 0
     const safe4 = Number.isFinite(fourP) && fourP >= 0 ? Math.floor(fourP) : 0
+    const safeMax = Number.isFinite(maxTeams) && maxTeams >= 0 ? Math.min(50, Math.floor(maxTeams)) : 4
+    const allocated = Number(f.allocated_teams || 0)
     return {
       two_p_teams: safe2,
       three_p_teams: safe3,
       four_p_teams: safe4,
+      max_teams: safeMax,
+      allocated_teams: allocated,
+      remaining_slots: Math.max(0, safeMax - allocated),
       total_teams: safe2 + safe3 + safe4,
       total_students: 2 * safe2 + 3 * safe3 + 4 * safe4,
     }
   }
 
   const handleCountDraftChange = (f, field, rawValue) => {
-    const parsed = rawValue === '' ? 0 : Math.max(0, Math.min(999, Math.floor(Number(rawValue) || 0)))
+    const cap = field === 'max_teams' ? 50 : 999
+    const parsed = rawValue === '' ? 0 : Math.max(0, Math.min(cap, Math.floor(Number(rawValue) || 0)))
     setCountDrafts((prev) => {
       const current = prev[f.id] || {
         two_p_teams: f.two_p_teams || 0,
         three_p_teams: f.three_p_teams || 0,
         four_p_teams: f.four_p_teams || 0,
+        max_teams: f.max_teams ?? 4,
       }
       return {
         ...prev,
@@ -574,7 +582,8 @@ export default function AdminFacultyPage() {
     if (
       next.two_p_teams === (f.two_p_teams || 0) &&
       next.three_p_teams === (f.three_p_teams || 0) &&
-      next.four_p_teams === (f.four_p_teams || 0)
+      next.four_p_teams === (f.four_p_teams || 0) &&
+      next.max_teams === (f.max_teams ?? 4)
     ) {
       return
     }
@@ -585,6 +594,7 @@ export default function AdminFacultyPage() {
         two_p_teams: next.two_p_teams,
         three_p_teams: next.three_p_teams,
         four_p_teams: next.four_p_teams,
+        max_teams: next.max_teams,
       })
       setFaculties((prev) => prev.map((item) => (item.id === f.id ? updated : item)))
       setCountDrafts((prev) => {
@@ -620,7 +630,9 @@ export default function AdminFacultyPage() {
     }
   }
 
-  const portalStatusVal = (serverStatus?.portal_status || serverStatus?.status || 'RUNNING').toUpperCase()
+  const portalStatusVal = (
+    serverStatus?.faculty_selection_status || 'RUNNING'
+  ).toUpperCase()
   const portalIsRunning = portalStatusVal === 'RUNNING'
   const portalIsStopped = portalStatusVal === 'STOPPED'
   const serverBadgeClass =
@@ -738,7 +750,7 @@ export default function AdminFacultyPage() {
       {notice && <AlertBanner type="success">{notice}</AlertBanner>}
       {error && <AlertBanner type="error">{error}</AlertBanner>}
 
-      {/* Persistent Server Management Control (Start / Stop Student Portal directly from Faculty Management) */}
+      {/* Persistent Faculty Selection Server Control */}
       <div className="portal-card p-4 sm:p-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="flex items-start gap-3">
@@ -748,7 +760,7 @@ export default function AdminFacultyPage() {
             <div className="space-y-1 min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-sm sm:text-base font-bold text-[#010D47]">
-                  Student Portal Server Management
+                  Faculty Selection Server Management
                 </h2>
                 <span
                   className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs font-extrabold ${serverBadgeClass}`}
@@ -766,23 +778,23 @@ export default function AdminFacultyPage() {
                 </span>
               </div>
               <p className="text-xs text-slate-600">
-                {serverStatus?.message ||
-                  'Control Student Portal login and team registration availability while keeping Admin & Faculty Management online.'}
+                {serverStatus?.faculty_message ||
+                  'Control Faculty Selection, team allocation, and editable team count availability independently from the Team Selection Server.'}
               </p>
               <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-slate-500 pt-0.5">
                 <span>
                   Last Started:{' '}
                   <strong className="text-[#010D47]">
-                    {serverStatus?.last_started_at
-                      ? new Date(serverStatus.last_started_at).toLocaleString()
+                    {serverStatus?.faculty_last_started_at
+                      ? new Date(serverStatus.faculty_last_started_at).toLocaleString()
                       : 'Not yet recorded'}
                   </strong>
                 </span>
                 <span>
                   Last Stopped:{' '}
                   <strong className="text-[#010D47]">
-                    {serverStatus?.last_stopped_at
-                      ? new Date(serverStatus.last_stopped_at).toLocaleString()
+                    {serverStatus?.faculty_last_stopped_at
+                      ? new Date(serverStatus.faculty_last_stopped_at).toLocaleString()
                       : 'Not yet recorded'}
                   </strong>
                 </span>
@@ -812,6 +824,12 @@ export default function AdminFacultyPage() {
           </div>
         </div>
       </div>
+
+      {portalIsStopped && (
+        <AlertBanner type="warning">
+          Faculty Selection Server is currently STOPPED. Faculty selection, team allocation, and editable team count updates are disabled until the server is started.
+        </AlertBanner>
+      )}
 
       {/* Section Navigation Pills */}
       <div className="overflow-x-auto pb-1">
@@ -1491,6 +1509,9 @@ export default function AdminFacultyPage() {
                   <th className="px-3 py-3 text-center">2P Teams</th>
                   <th className="px-3 py-3 text-center">3P Teams</th>
                   <th className="px-3 py-3 text-center">4P Teams</th>
+                  <th className="px-3 py-3 text-center">Max Capacity</th>
+                  <th className="px-3 py-3 text-center">Allocated</th>
+                  <th className="px-3 py-3 text-center">Remaining</th>
                   <th className="px-3 py-3 text-center">Total Teams</th>
                   <th className="px-3 py-3 text-center">Total Students</th>
                   <th className="px-3 py-3 text-right">Actions</th>
@@ -1555,6 +1576,38 @@ export default function AdminFacultyPage() {
                           }}
                           className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold text-[#010D47] focus:border-[#010D47] focus:outline-none"
                         />
+                      </td>
+                      <td className="px-2 py-2 text-center">
+                        <input
+                          type="number"
+                          min={0}
+                          max={50}
+                          aria-label={`Max teams for ${f.name}`}
+                          value={rowCounts.max_teams}
+                          disabled={isSaving}
+                          onChange={(e) => handleCountDraftChange(f, 'max_teams', e.target.value)}
+                          onBlur={() => handleSaveRowCounts(f)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') e.currentTarget.blur()
+                          }}
+                          className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-center text-xs font-bold text-[#010D47] focus:border-[#010D47] focus:outline-none"
+                        />
+                      </td>
+                      <td className="px-3 py-3 text-center font-bold text-[#010D47]">
+                        {rowCounts.allocated_teams}
+                      </td>
+                      <td className="px-3 py-3 text-center">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-xs font-extrabold ${
+                            rowCounts.remaining_slots === 0
+                              ? 'bg-red-100 text-red-700'
+                              : 'bg-emerald-100 text-emerald-800'
+                          }`}
+                        >
+                          {rowCounts.remaining_slots === 0
+                            ? 'Full (0)'
+                            : rowCounts.remaining_slots}
+                        </span>
                       </td>
                       <td className="px-3 py-3 text-center font-extrabold text-[#010D47]">
                         {rowCounts.total_teams}
@@ -2211,11 +2264,11 @@ export default function AdminFacultyPage() {
         onConfirm={handleConfirmUnallocate}
       />
 
-      {/* Stop Student Portal Server Confirmation Dialog */}
+      {/* Stop Faculty Selection Server Confirmation Dialog */}
       <ConfirmDialog
         open={confirmStopServerOpen}
-        title="Stop Student Portal Server"
-        message="Are you sure you want to stop the server? Students will no longer be able to access the Student Portal."
+        title="Stop Faculty Selection Server"
+        message="Are you sure you want to stop the Faculty Selection Server? Faculty selection and team allocation operations will be disabled until restarted."
         confirmLabel="Stop Server"
         cancelLabel="Cancel"
         loading={serverActionLoading}

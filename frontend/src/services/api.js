@@ -467,6 +467,35 @@ export const api = {
       method: 'POST',
       timeoutMs: 30000,
     }),
+  startTeamSelectionServer: () =>
+    request('/api/admin/server/team-selection/start', {
+      method: 'POST',
+      timeoutMs: 30000,
+    }),
+  stopTeamSelectionServer: () =>
+    request('/api/admin/server/team-selection/stop', {
+      method: 'POST',
+      timeoutMs: 30000,
+    }),
+  startFacultySelectionServer: () =>
+    request('/api/admin/server/faculty-selection/start', {
+      method: 'POST',
+      timeoutMs: 30000,
+    }),
+  stopFacultySelectionServer: () =>
+    request('/api/admin/server/faculty-selection/stop', {
+      method: 'POST',
+      timeoutMs: 30000,
+    }),
+
+  // Student Faculty Guide Selection
+  getFacultyGuideStatus: () => request('/api/teams/faculty-guide'),
+  selectFacultyGuide: (faculty_id) =>
+    request('/api/teams/faculty-guide', {
+      method: 'POST',
+      body: JSON.stringify({ faculty_id }),
+      timeoutMs: 30000,
+    }),
 
   // Faculty Management & Team Allocation
   getFacultyOverview: () => request('/api/admin/faculty/overview'),

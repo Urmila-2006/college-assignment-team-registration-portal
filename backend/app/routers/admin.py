@@ -43,6 +43,8 @@ from app.services.excel_service import (
 from app.services.server_management_service import (
     get_portal_availability,
     get_server_status,
+    trigger_faculty_server_start,
+    trigger_faculty_server_stop,
     trigger_server_start,
     trigger_server_stop,
 )
@@ -175,6 +177,7 @@ def get_dashboard_stats(
     unallocated_teams = max(0, total_teams - total_allocated_teams)
     total_students_under_faculty = int(alloc_agg[1] or 0)
 
+    availability = get_portal_availability(db)
     stats = AdminDashboardStats(
         total_students=total_students,
         total_teams=total_teams,
@@ -183,7 +186,9 @@ def get_dashboard_stats(
         four_member_teams=four_member_teams,
         students_not_registered=students_not_registered,
         total_registered_students=total_registered_students,
-        portal_status=get_portal_availability(db).portal_status,
+        portal_status=availability.portal_status,
+        team_selection_status=availability.team_selection_status,
+        faculty_selection_status=availability.faculty_selection_status,
         email_sent_count=int(email_agg[0] or 0),
         email_failed_count=int(email_agg[1] or 0),
         email_pending_count=int(email_agg[2] or 0),
@@ -811,3 +816,87 @@ def admin_server_stop(
     db: Session = Depends(get_db),
 ):
     return trigger_server_stop(db, admin)
+
+
+@router.post(
+    "/server/team-selection/start",
+    response_model=ServerActionResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_server_control",
+                settings.RATE_LIMIT_ADMIN_SERVER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_team_selection_server_start(
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return trigger_server_start(db, admin)
+
+
+@router.post(
+    "/server/team-selection/stop",
+    response_model=ServerActionResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_server_control",
+                settings.RATE_LIMIT_ADMIN_SERVER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_team_selection_server_stop(
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return trigger_server_stop(db, admin)
+
+
+@router.post(
+    "/server/faculty-selection/start",
+    response_model=ServerActionResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_server_control",
+                settings.RATE_LIMIT_ADMIN_SERVER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_faculty_selection_server_start(
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return trigger_faculty_server_start(db, admin)
+
+
+@router.post(
+    "/server/faculty-selection/stop",
+    response_model=ServerActionResponse,
+    dependencies=[
+        Depends(
+            rate_limit(
+                "admin_server_control",
+                settings.RATE_LIMIT_ADMIN_SERVER_PER_MIN,
+                60,
+                key_by="user_or_ip",
+            )
+        )
+    ],
+)
+def admin_faculty_selection_server_stop(
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return trigger_faculty_server_stop(db, admin)
