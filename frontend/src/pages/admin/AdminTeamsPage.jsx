@@ -139,7 +139,7 @@ export default function AdminTeamsPage() {
       {error && <AlertBanner type="error">{error}</AlertBanner>}
 
       {loading ? (
-        <TableSkeleton rows={6} cols={7} />
+        <TableSkeleton rows={6} cols={9} />
       ) : (
         <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white shadow-sm">
           <table className="min-w-full divide-y divide-slate-200 text-sm">
@@ -148,7 +148,9 @@ export default function AdminTeamsPage() {
                 <th className="px-4 py-3">Team ID</th>
                 <th className="px-4 py-3">Size</th>
                 <th className="px-4 py-3">Team Leader</th>
-                <th className="px-4 py-3">Members (Reg. No &amp; Section)</th>
+                <th className="px-4 py-3">Members</th>
+                <th className="px-4 py-3">Reg. No</th>
+                <th className="px-4 py-3">Section</th>
                 <th className="px-4 py-3">Emails</th>
                 <th className="px-4 py-3">Registration Date</th>
                 <th className="px-4 py-3 text-right">Actions</th>
@@ -158,7 +160,7 @@ export default function AdminTeamsPage() {
               {teams.length === 0 ? (
                 <tr>
                   <td
-                    colSpan={7}
+                    colSpan={9}
                     className="px-4 py-8 text-center text-sm text-slate-500"
                   >
                     No teams match the selected filters.
@@ -181,15 +183,39 @@ export default function AdminTeamsPage() {
                         {team.leader_registration_number}
                       </div>
                     </td>
-                    <td className="px-4 py-3 text-xs text-slate-600">
-                      <div className="flex flex-wrap gap-1.5">
+                    <td className="px-4 py-3 text-xs">
+                      <div className="space-y-1.5">
                         {team.members.map((m) => (
-                          <span
+                          <div
                             key={m.id}
-                            className="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700"
+                            className="font-semibold text-slate-800 whitespace-nowrap leading-5"
                           >
-                            {m.student_name} ({m.registration_number}, {m.section})
-                          </span>
+                            {m.student_name}
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <div className="space-y-1.5">
+                        {team.members.map((m) => (
+                          <div
+                            key={m.id}
+                            className="font-mono font-semibold text-[#010D47] whitespace-nowrap leading-5"
+                          >
+                            {m.registration_number}
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+                    <td className="px-4 py-3 text-xs">
+                      <div className="space-y-1.5">
+                        {team.members.map((m) => (
+                          <div
+                            key={m.id}
+                            className="font-bold text-[#010D47] whitespace-nowrap leading-5"
+                          >
+                            {m.section}
+                          </div>
                         ))}
                       </div>
                     </td>
