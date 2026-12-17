@@ -452,8 +452,9 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     stats = stats_resp.json()
     assert stats["total_students"] == 5
     assert stats["total_teams"] == 2
-    assert stats["group_a_teams"] == 1
-    assert stats["group_b_teams"] == 1
+    assert "group_a_teams" not in stats
+    assert "group_b_teams" not in stats
+    assert "section_breakdown" not in stats
     assert stats["two_member_teams"] == 2
     assert stats["total_registered_students"] == 4
     assert stats["students_not_registered"] == 1

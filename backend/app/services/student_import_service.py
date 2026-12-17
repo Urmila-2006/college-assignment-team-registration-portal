@@ -15,15 +15,19 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.orm import Session
 
 from app.database import SessionLocal
-from app.models import Student
+from app.models import Student, TeamMember
 from app.schemas import StudentUploadResponse, StudentUploadRowError
 from app.security import hash_secret
 from app.services.validation import (
+    DUPLICATE_EMAIL_MESSAGE,
+    DUPLICATE_MOBILE_MESSAGE,
     MOBILE_REGEX,
     REG_NO_REGEX,
     VALID_GENDERS,
     VALID_SECTIONS,
     format_dob_ddmmyyyy,
+    normalize_email,
+    normalize_mobile,
     normalize_name,
     normalize_reg_no,
     parse_flexible_dob,
@@ -362,6 +366,19 @@ def import_students_from_file(
     existing_students: dict[str, Student] = {
         s.registration_number: s for s in db.query(Student).all()
     }
+    email_owners: dict[str, str] = {}
+    mobile_owners: dict[str, str] = {}
+    for s in existing_students.values():
+        if s.email:
+            email_owners[normalize_email(s.email)] = s.registration_number
+        if s.mobile_number:
+            mobile_owners[normalize_mobile(s.mobile_number)] = s.registration_number
+    for tm in db.query(TeamMember).all():
+        if tm.email:
+            email_owners[normalize_email(tm.email)] = tm.registration_number
+        if tm.mobile_number:
+            mobile_owners[normalize_mobile(tm.mobile_number)] = tm.registration_number
+
     seen_in_file: set[str] = set()
 
     imported_count = 0
@@ -422,14 +439,21 @@ def import_students_from_file(
             mobile_raw = str(row.get("mobile_number") or "").strip()
             mobile_number = None
             if mobile_raw:
-                cleaned_mobile = re.sub(r"[\s\-]", "", mobile_raw)
+                cleaned_mobile = normalize_mobile(mobile_raw)
                 if not MOBILE_REGEX.match(cleaned_mobile):
                     raise ValueError("Mobile number must be a valid 10-digit Indian number.")
+                owner_reg = mobile_owners.get(cleaned_mobile)
+                if owner_reg and owner_reg != reg_no:
+                    raise ValueError(DUPLICATE_MOBILE_MESSAGE)
                 mobile_number = cleaned_mobile
 
-            email_raw = str(row.get("email") or "").strip().lower() or None
+            email_raw = normalize_email(row.get("email")) or None
             if email_raw and "@" not in email_raw:
                 raise ValueError("Invalid email address.")
+            if email_raw:
+                owner_reg = email_owners.get(email_raw)
+                if owner_reg and owner_reg != reg_no:
+                    raise ValueError(DUPLICATE_EMAIL_MESSAGE)
 
             cgpa_raw = row.get("cgpa")
             cgpa = None
@@ -437,6 +461,10 @@ def import_students_from_file(
                 cgpa = validate_cgpa_value(cgpa_raw)
 
             seen_in_file.add(reg_no)
+            if email_raw:
+                email_owners[email_raw] = reg_no
+            if mobile_number:
+                mobile_owners[mobile_number] = reg_no
 
             if group_code == "A":
                 group_a_count += 1

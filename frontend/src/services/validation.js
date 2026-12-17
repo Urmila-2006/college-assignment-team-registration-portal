@@ -103,6 +103,27 @@ export function normalizeName(value) {
   return String(value || '').trim().replace(/\s+/g, ' ')
 }
 
+export const DUPLICATE_EMAIL_MESSAGE =
+  'This email address is already registered. Please use a different email address.'
+export const DUPLICATE_MOBILE_MESSAGE =
+  'This mobile number is already registered. Please use a different mobile number.'
+
+export function normalizeEmail(value) {
+  return String(value || '').trim().toLowerCase()
+}
+
+export function normalizeMobile(value) {
+  let cleaned = String(value || '').trim().replace(/[\s\-()]+/g, '')
+  if (/^\+91\d{10}$/.test(cleaned)) {
+    cleaned = cleaned.slice(3)
+  } else if (/^91[6-9]\d{9}$/.test(cleaned)) {
+    cleaned = cleaned.slice(2)
+  } else if (/^0[6-9]\d{9}$/.test(cleaned)) {
+    cleaned = cleaned.slice(1)
+  }
+  return cleaned
+}
+
 export function normalizeGithubUrl(value) {
   const raw = String(value || '').trim().split(/[?#]/)[0].replace(/\/+$/, '')
   if (!raw) return ''
@@ -149,6 +170,7 @@ export function emptyMemberDraft() {
     verified: false,
     verifyMessage: '',
     verifyError: '',
+    contactErrors: {},
     lockedFields: {},
   }
 }
@@ -157,8 +179,8 @@ export function validateMemberField(member) {
   const errors = {}
   const name = normalizeName(member.student_name)
   const regNo = normalizeRegNo(member.registration_number)
-  const mobile = String(member.mobile_number || '').replace(/[\s-]/g, '')
-  const email = String(member.email || '').trim()
+  const mobile = normalizeMobile(member.mobile_number)
+  const email = normalizeEmail(member.email)
   const cgpaNum = Number(member.cgpa)
   const section = String(member.section || '').trim().toUpperCase()
   const github = String(member.github_url || '').trim()
@@ -179,9 +201,13 @@ export function validateMemberField(member) {
   }
   if (!MOBILE_REGEX.test(mobile)) {
     errors.mobile_number = 'Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9.'
+  } else if (member.contactErrors?.mobile_number) {
+    errors.mobile_number = member.contactErrors.mobile_number
   }
   if (!EMAIL_REGEX.test(email)) {
     errors.email = 'Enter a valid email address.'
+  } else if (member.contactErrors?.email) {
+    errors.email = member.contactErrors.email
   }
   if (
     member.cgpa === '' ||
@@ -228,6 +254,39 @@ export function validateTeamDraft(members, teamSize) {
       teamErrors.push('Duplicate registration numbers are not allowed within the same team.')
       indices.forEach((idx) => {
         memberErrors[idx].registration_number = 'Duplicate registration number in team.'
+      })
+    }
+  })
+
+  const emailCounts = {}
+  const mobileCounts = {}
+  members.forEach((m, idx) => {
+    const emailVal = normalizeEmail(m.email)
+    if (emailVal) {
+      emailCounts[emailVal] = emailCounts[emailVal] || []
+      emailCounts[emailVal].push(idx)
+    }
+    const mobileVal = normalizeMobile(m.mobile_number)
+    if (mobileVal) {
+      mobileCounts[mobileVal] = mobileCounts[mobileVal] || []
+      mobileCounts[mobileVal].push(idx)
+    }
+  })
+
+  Object.entries(emailCounts).forEach(([, indices]) => {
+    if (indices.length > 1) {
+      teamErrors.push(DUPLICATE_EMAIL_MESSAGE)
+      indices.forEach((idx) => {
+        memberErrors[idx].email = DUPLICATE_EMAIL_MESSAGE
+      })
+    }
+  })
+
+  Object.entries(mobileCounts).forEach(([, indices]) => {
+    if (indices.length > 1) {
+      teamErrors.push(DUPLICATE_MOBILE_MESSAGE)
+      indices.forEach((idx) => {
+        memberErrors[idx].mobile_number = DUPLICATE_MOBILE_MESSAGE
       })
     }
   })

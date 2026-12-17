@@ -2,6 +2,7 @@ from math import ceil
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import case, func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.database import get_db
@@ -46,8 +47,16 @@ from app.services.student_import_service import (
     generate_sample_template_xlsx,
     import_students_from_file,
 )
-from app.services.team_service import clear_team_registration, serialize_team
+from app.services.team_service import (
+    clear_team_registration,
+    find_contact_conflicts,
+    serialize_team,
+)
 from app.services.validation import (
+    DUPLICATE_EMAIL_MESSAGE,
+    DUPLICATE_MOBILE_MESSAGE,
+    normalize_email,
+    normalize_mobile,
     parse_dob_ddmmyyyy,
     resolve_student_group_code,
     resolve_student_group_display,
@@ -90,35 +99,20 @@ def get_dashboard_stats(
     total_students = db.query(func.count(Student.id)).scalar() or 0
     team_agg = db.query(
         func.count(Team.id),
-        func.coalesce(func.sum(case((Team.group_name == "Group A", 1), else_=0)), 0),
-        func.coalesce(func.sum(case((Team.group_name == "Group B", 1), else_=0)), 0),
         func.coalesce(func.sum(case((Team.team_size == 2, 1), else_=0)), 0),
         func.coalesce(func.sum(case((Team.team_size == 3, 1), else_=0)), 0),
         func.coalesce(func.sum(case((Team.team_size == 4, 1), else_=0)), 0),
     ).one()
 
     total_teams = int(team_agg[0] or 0)
-    group_a_teams = int(team_agg[1] or 0)
-    group_b_teams = int(team_agg[2] or 0)
-    two_member_teams = int(team_agg[3] or 0)
-    three_member_teams = int(team_agg[4] or 0)
-    four_member_teams = int(team_agg[5] or 0)
+    two_member_teams = int(team_agg[1] or 0)
+    three_member_teams = int(team_agg[2] or 0)
+    four_member_teams = int(team_agg[3] or 0)
 
     total_registered_students = (
         db.query(func.count(func.distinct(TeamMember.student_id))).scalar() or 0
     )
     students_not_registered = max(0, total_students - total_registered_students)
-
-    section_rows = (
-        db.query(Student.section, func.count(Student.id))
-        .filter(Student.section.isnot(None))
-        .group_by(Student.section)
-        .all()
-    )
-    section_breakdown = {
-        sec: int(cnt or 0)
-        for sec, cnt in sorted(section_rows, key=lambda x: str(x[0]))
-    }
 
     email_agg = db.query(
         func.coalesce(func.sum(case((EmailLog.status == "SENT", 1), else_=0)), 0),
@@ -129,14 +123,11 @@ def get_dashboard_stats(
     return AdminDashboardStats(
         total_students=total_students,
         total_teams=total_teams,
-        group_a_teams=group_a_teams,
-        group_b_teams=group_b_teams,
         two_member_teams=two_member_teams,
         three_member_teams=three_member_teams,
         four_member_teams=four_member_teams,
         students_not_registered=students_not_registered,
         total_registered_students=total_registered_students,
-        section_breakdown=section_breakdown,
         email_sent_count=int(email_agg[0] or 0),
         email_failed_count=int(email_agg[1] or 0),
         email_pending_count=int(email_agg[2] or 0),
@@ -216,6 +207,24 @@ def add_student(
             detail=f"Student {payload.registration_number} already exists.",
         )
 
+    norm_email = normalize_email(str(payload.email)) if payload.email else None
+    norm_mobile = normalize_mobile(payload.mobile_number) if payload.mobile_number else None
+    email_conflict, mobile_conflict = find_contact_conflicts(
+        db,
+        email=norm_email,
+        mobile_number=norm_mobile,
+    )
+    if email_conflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=DUPLICATE_EMAIL_MESSAGE,
+        )
+    if mobile_conflict:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=DUPLICATE_MOBILE_MESSAGE,
+        )
+
     dob = parse_dob_ddmmyyyy(payload.date_of_birth)
     resolved_group = resolve_student_group_code(payload.group_name, payload.section)
     student = Student(
@@ -226,14 +235,28 @@ def add_student(
         password_hash=hash_secret(payload.date_of_birth),
         is_password_set=False,
         gender=payload.gender,
-        mobile_number=payload.mobile_number,
-        email=str(payload.email).lower() if payload.email else None,
+        mobile_number=norm_mobile or None,
+        email=norm_email or None,
         cgpa=payload.cgpa,
         section=payload.section,
         group_name=resolved_group,
     )
     db.add(student)
-    db.commit()
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        err_msg = str(exc.orig or exc).lower()
+        if "email" in err_msg:
+            detail = DUPLICATE_EMAIL_MESSAGE
+        elif "mobile" in err_msg:
+            detail = DUPLICATE_MOBILE_MESSAGE
+        else:
+            detail = f"Student {payload.registration_number} already exists."
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=detail,
+        ) from exc
     db.refresh(student)
     return _serialize_admin_student(student)
 

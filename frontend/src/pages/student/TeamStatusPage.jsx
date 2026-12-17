@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ExternalLink, Lock, ShieldCheck } from 'lucide-react'
+import { Crown, ExternalLink, Lock, ShieldCheck } from 'lucide-react'
 import { api } from '../../services/api'
 import { TeamDetailsSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
@@ -66,7 +66,7 @@ export default function TeamStatusPage() {
             <table className="min-w-full divide-y divide-slate-200 text-sm">
               <thead className="bg-[#010D47] text-white">
                 <tr className="text-left text-xs font-bold uppercase tracking-wider">
-                  <th className="px-4 py-3">#</th>
+                  <th className="px-4 py-3">Batch No</th>
                   <th className="px-4 py-3">Student</th>
                   <th className="px-4 py-3">Reg. No</th>
                   <th className="px-4 py-3">Gender</th>
@@ -79,11 +79,19 @@ export default function TeamStatusPage() {
               <tbody className="divide-y divide-slate-200 bg-white">
                 {team.members.map((m) => (
                   <tr key={m.id} className={m.is_leader ? 'bg-[#F5F7FC]' : ''}>
-                    <td className="px-4 py-3 font-bold text-[#010D47]">
-                      {m.member_order}
+                    <td className="px-4 py-3 font-mono text-xs font-bold text-[#010D47]">
+                      {m.batch_number || m.member_order}
                     </td>
                     <td className="px-4 py-3 font-semibold text-[#010D47]">
-                      <span>{m.student_name}</span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{m.student_name}</span>
+                        {(m.is_leader || m.member_order === 1) && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#010D47] border border-[#00FFFF]/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#00FFFF]">
+                            <Crown className="h-3 w-3 text-[#FF6600]" />
+                            TEAM LEADER
+                          </span>
+                        )}
+                      </div>
                     </td>
                     <td className="px-4 py-3 font-mono text-xs font-semibold text-[#010D47]">
                       {m.registration_number}

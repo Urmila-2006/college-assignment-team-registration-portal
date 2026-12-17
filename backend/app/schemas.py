@@ -7,6 +7,8 @@ from pydantic import BaseModel, EmailStr, Field, field_validator, model_validato
 
 from app.services.validation import (
     DOB_REGEX,
+    DUPLICATE_EMAIL_MESSAGE,
+    DUPLICATE_MOBILE_MESSAGE,
     GITHUB_REGEX,
     LINKEDIN_REGEX,
     MOBILE_REGEX,
@@ -17,8 +19,10 @@ from app.services.validation import (
     build_terms_confirmation_text,
     is_valid_github_profile_url,
     is_valid_linkedin_profile_url,
+    normalize_email,
     normalize_github_url,
     normalize_linkedin_url,
+    normalize_mobile,
     normalize_name,
     normalize_reg_no,
     parse_dob_ddmmyyyy,
@@ -99,6 +103,26 @@ class VerifyMemberRequest(BaseModel):
         return cleaned or None
 
 
+class CheckContactRequest(BaseModel):
+    registration_number: str | None = Field(default=None, max_length=32)
+    email: str | None = Field(default=None, max_length=255)
+    mobile_number: str | None = Field(default=None, max_length=25)
+
+    @field_validator("registration_number")
+    @classmethod
+    def clean_reg_no(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        return normalize_reg_no(v)
+
+
+class CheckContactResponse(BaseModel):
+    email_available: bool = True
+    email_message: str | None = None
+    mobile_available: bool = True
+    mobile_message: str | None = None
+
+
 class VerifyMemberResponse(BaseModel):
     valid: bool
     message: str
@@ -152,7 +176,7 @@ class TeamMemberInput(BaseModel):
     @field_validator("mobile_number")
     @classmethod
     def validate_mobile(cls, v: str) -> str:
-        cleaned = re.sub(r"[\s\-]", "", v.strip())
+        cleaned = normalize_mobile(v)
         if not MOBILE_REGEX.match(cleaned):
             raise ValueError(
                 "Enter a valid 10-digit Indian mobile number starting with 6, 7, 8, or 9."
@@ -162,7 +186,7 @@ class TeamMemberInput(BaseModel):
     @field_validator("email")
     @classmethod
     def lower_email(cls, v: EmailStr) -> str:
-        return str(v).strip().lower()
+        return normalize_email(str(v))
 
     @field_validator("cgpa")
     @classmethod
@@ -237,6 +261,12 @@ class TeamSubmitRequest(BaseModel):
             raise ValueError(
                 "Duplicate registration numbers are not allowed within a team."
             )
+        emails = [normalize_email(m.email) for m in self.members if m.email]
+        if len(set(emails)) != len(emails):
+            raise ValueError(DUPLICATE_EMAIL_MESSAGE)
+        mobiles = [normalize_mobile(m.mobile_number) for m in self.members if m.mobile_number]
+        if len(set(mobiles)) != len(mobiles):
+            raise ValueError(DUPLICATE_MOBILE_MESSAGE)
         github_urls = [m.github_url.lower() for m in self.members if m.github_url]
         if len(set(github_urls)) != len(github_urls):
             raise ValueError(
@@ -405,10 +435,18 @@ class AdminStudentCreateRequest(BaseModel):
     def clean_mobile(cls, v: str | None) -> str | None:
         if v is None or not v.strip():
             return None
-        cleaned = re.sub(r"[\s\-]", "", v.strip())
+        cleaned = normalize_mobile(v)
         if not MOBILE_REGEX.match(cleaned):
             raise ValueError("Mobile number must be exactly 10 digits.")
         return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, v: EmailStr | None) -> str | None:
+        if v is None:
+            return None
+        cleaned = normalize_email(str(v))
+        return cleaned or None
 
     @field_validator("cgpa")
     @classmethod
@@ -481,14 +519,11 @@ class StudentUploadResponse(BaseModel):
 class AdminDashboardStats(BaseModel):
     total_students: int
     total_teams: int
-    group_a_teams: int = 0
-    group_b_teams: int = 0
     two_member_teams: int
     three_member_teams: int
     four_member_teams: int
     students_not_registered: int
     total_registered_students: int
-    section_breakdown: dict[str, int] = {}
     email_sent_count: int = 0
     email_failed_count: int = 0
     email_pending_count: int = 0

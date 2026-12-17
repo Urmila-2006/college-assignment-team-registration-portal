@@ -8,6 +8,8 @@ from app.dependencies import get_current_student
 from app.models import Student
 from app.rate_limit import rate_limit
 from app.schemas import (
+    CheckContactRequest,
+    CheckContactResponse,
     TeamResponse,
     TeamSubmitRequest,
     VerifyMemberRequest,
@@ -15,6 +17,7 @@ from app.schemas import (
 )
 from app.services.email_service import ensure_team_email_logs
 from app.services.team_service import (
+    check_contact_uniqueness,
     get_student_team,
     serialize_team,
     submit_team,
@@ -41,6 +44,19 @@ def verify_member(
             detail="Your team registration is already submitted and locked.",
         )
     return verify_member_eligibility(db, student, payload)
+
+
+@router.post(
+    "/check-contact",
+    response_model=CheckContactResponse,
+    dependencies=[Depends(rate_limit("check_contact", 60, 60))],
+)
+def check_contact(
+    payload: CheckContactRequest,
+    _student: Student = Depends(get_current_student),
+    db: Session = Depends(get_db),
+):
+    return check_contact_uniqueness(db, payload)
 
 
 @router.post(

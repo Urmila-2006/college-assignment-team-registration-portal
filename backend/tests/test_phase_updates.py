@@ -1,0 +1,610 @@
+"""Isolated integration tests for Phases 1-3:
+1. Automatic Team Leader assignment (Member 1 locked as leader)
+2. Strict unique email and mobile validation across teams, students, and DB constraints
+3. Admin Dashboard Team Distribution removal while preserving core stats and management APIs
+"""
+
+from __future__ import annotations
+
+from datetime import date
+
+from fastapi.testclient import TestClient
+import pytest
+from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import sessionmaker
+from sqlalchemy.pool import StaticPool
+
+from app.config import get_settings
+from app.database import Base, get_db
+from app.main import app
+from app.models import Student, Team, TeamMember
+import app.rate_limit as rate_limit_mod
+from app.security import hash_secret
+from app.seed import ensure_seed_data
+from app.services.validation import (
+    DUPLICATE_EMAIL_MESSAGE,
+    DUPLICATE_MOBILE_MESSAGE,
+    TERMS_VERSION,
+    build_terms_confirmation_text,
+)
+
+
+@pytest.fixture()
+def isolated_env(monkeypatch):
+    engine = create_engine(
+        "sqlite:///:memory:",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+        future=True,
+    )
+    Base.metadata.create_all(bind=engine)
+    TestingSessionLocal = sessionmaker(
+        bind=engine, autocommit=False, autoflush=False, expire_on_commit=False
+    )
+
+    monkeypatch.setattr(
+        rate_limit_mod,
+        "_consume_postgres",
+        lambda key, max_requests, window_seconds: (True, max_requests, window_seconds),
+    )
+
+    with TestingSessionLocal() as db:
+        ensure_seed_data(db)
+        students = [
+            Student(
+                batch_number="24CSE001",
+                registration_number="24091A0501",
+                name="Leader One",
+                date_of_birth=date(2006, 8, 15),
+                password_hash=hash_secret("15-08-2006"),
+                gender="Male",
+                section="A1",
+                group_name="A",
+            ),
+            Student(
+                batch_number="24CSE002",
+                registration_number="24091A0502",
+                name="Member Two",
+                date_of_birth=date(2006, 3, 22),
+                password_hash=hash_secret("22-03-2006"),
+                gender="Female",
+                section="A2",
+                group_name="A",
+            ),
+            Student(
+                batch_number="24CSE003",
+                registration_number="24091A0503",
+                name="Leader Two",
+                date_of_birth=date(2006, 5, 10),
+                password_hash=hash_secret("10-05-2006"),
+                gender="Female",
+                section="A4",
+                group_name="B",
+            ),
+            Student(
+                batch_number="24CSE004",
+                registration_number="24091A0504",
+                name="Member Four",
+                date_of_birth=date(2006, 7, 19),
+                password_hash=hash_secret("19-07-2006"),
+                gender="Male",
+                section="A5",
+                group_name="B",
+            ),
+            Student(
+                batch_number="24CSE005",
+                registration_number="24091A0505",
+                name="Preloaded Contact Student",
+                date_of_birth=date(2006, 9, 12),
+                password_hash=hash_secret("12-09-2006"),
+                gender="Male",
+                section="A6",
+                group_name="B",
+                email="existing.student@college.edu",
+                mobile_number="9988776655",
+            ),
+        ]
+        db.add_all(students)
+        db.commit()
+
+    def override_get_db():
+        db = TestingSessionLocal()
+        try:
+            yield db
+        finally:
+            db.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    with TestClient(app) as client:
+        yield client, TestingSessionLocal
+    app.dependency_overrides.clear()
+    Base.metadata.drop_all(bind=engine)
+    engine.dispose()
+
+
+def _student_login(client: TestClient, reg_no: str, dob: str) -> str:
+    resp = client.post(
+        "/api/auth/student/login",
+        json={"registration_number": reg_no, "password": dob},
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["access_token"]
+
+
+def _admin_login(client: TestClient) -> str:
+    settings = get_settings()
+    resp = client.post(
+        "/api/auth/admin/login",
+        json={
+            "username": settings.DEFAULT_ADMIN_USERNAME,
+            "password": settings.DEFAULT_ADMIN_PASSWORD,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    return resp.json()["access_token"]
+
+
+def _member_payload(
+    reg: str,
+    name: str,
+    gender: str,
+    section: str,
+    email: str,
+    mobile: str,
+    slug: str,
+    cgpa: float = 8.75,
+) -> dict:
+    return {
+        "student_name": name,
+        "registration_number": reg,
+        "gender": gender,
+        "section": section,
+        "email": email,
+        "mobile_number": mobile,
+        "cgpa": cgpa,
+        "github_url": f"https://github.com/{slug}",
+        "linkedin_url": f"https://www.linkedin.com/in/{slug}",
+    }
+
+
+def test_phase1_automatic_leader_and_persistence(isolated_env):
+    client, SessionMaker = isolated_env
+    token1 = _student_login(client, "24091A0501", "15-08-2006")
+
+    # Cannot submit with someone else in Member 1 position (no manual leader switching)
+    wrong_leader = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token1}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "terms_version": TERMS_VERSION,
+            "confirmation_text": build_terms_confirmation_text(2),
+            "members": [
+                _member_payload(
+                    "24091A0502",
+                    "Member Two",
+                    "Female",
+                    "A2",
+                    "two@college.edu",
+                    "9876543211",
+                    "membertwo",
+                ),
+                _member_payload(
+                    "24091A0501",
+                    "Leader One",
+                    "Male",
+                    "A1",
+                    "one@college.edu",
+                    "9876543210",
+                    "leaderone",
+                ),
+            ],
+        },
+    )
+    assert wrong_leader.status_code == 400
+    assert "Team Member 1 must be the logged-in team leader" in wrong_leader.text
+
+    # Valid registration assigns Member 1 as leader automatically
+    ok = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token1}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "terms_version": TERMS_VERSION,
+            "confirmation_text": build_terms_confirmation_text(2),
+            "members": [
+                _member_payload(
+                    "24091A0501",
+                    "Leader One",
+                    "Male",
+                    "A1",
+                    "  Leader.One@College.EDU ",
+                    "+91 98765-43210",
+                    "leaderone",
+                ),
+                _member_payload(
+                    "24091A0502",
+                    "Member Two",
+                    "Female",
+                    "A2",
+                    "member.two@college.edu",
+                    "09876543211",
+                    "membertwo",
+                ),
+            ],
+        },
+    )
+    assert ok.status_code == 201, ok.text
+    body = ok.json()
+    assert body["team_number"] == "24CSE001"
+    assert body["leader_registration_number"] == "24091A0501"
+    assert body["members"][0]["is_leader"] is True
+    assert body["members"][0]["email"] == "leader.one@college.edu"
+    assert body["members"][0]["mobile_number"] == "9876543210"
+    assert body["members"][1]["is_leader"] is False
+    assert body["members"][1]["mobile_number"] == "9876543211"
+
+    # Re-login and refresh persistence check
+    token1_relogin = _student_login(client, "24091A0501", "15-08-2006")
+    my_team = client.get(
+        "/api/teams/my-team",
+        headers={"Authorization": f"Bearer {token1_relogin}"},
+    )
+    assert my_team.status_code == 200
+    reloaded = my_team.json()
+    assert reloaded["leader_registration_number"] == "24091A0501"
+    assert reloaded["members"][0]["is_leader"] is True
+    assert reloaded["members"][1]["is_leader"] is False
+
+    # Direct DB check
+    with SessionMaker() as db:
+        db_team = db.query(Team).one()
+        assert db_team.team_number == "24CSE001"
+        db_members = db.query(TeamMember).order_by(TeamMember.member_order).all()
+        assert db_members[0].is_leader is True
+        assert db_members[1].is_leader is False
+
+
+def test_phase2_unique_email_mobile_validation_and_rollback(isolated_env):
+    client, SessionMaker = isolated_env
+    token1 = _student_login(client, "24091A0501", "15-08-2006")
+
+    # 1. Duplicate email within same team -> rejected, zero rows committed
+    dup_same_email = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token1}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "members": [
+                _member_payload(
+                    "24091A0501",
+                    "Leader One",
+                    "Male",
+                    "A1",
+                    "shared@college.edu",
+                    "9876543210",
+                    "leader1",
+                ),
+                _member_payload(
+                    "24091A0502",
+                    "Member Two",
+                    "Female",
+                    "A2",
+                    " SHARED@college.edu ",
+                    "9876543211",
+                    "member2",
+                ),
+            ],
+        },
+    )
+    assert dup_same_email.status_code == 422
+    assert DUPLICATE_EMAIL_MESSAGE in dup_same_email.text
+    with SessionMaker() as db:
+        assert db.query(Team).count() == 0
+        assert db.query(TeamMember).count() == 0
+
+    # 2. Duplicate mobile within same team -> rejected, zero rows committed
+    dup_same_mobile = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token1}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "members": [
+                _member_payload(
+                    "24091A0501",
+                    "Leader One",
+                    "Male",
+                    "A1",
+                    "leader1@college.edu",
+                    "9876543210",
+                    "leader1",
+                ),
+                _member_payload(
+                    "24091A0502",
+                    "Member Two",
+                    "Female",
+                    "A2",
+                    "member2@college.edu",
+                    "+91 98765-43210",
+                    "member2",
+                ),
+            ],
+        },
+    )
+    assert dup_same_mobile.status_code == 422
+    assert DUPLICATE_MOBILE_MESSAGE in dup_same_mobile.text
+    with SessionMaker() as db:
+        assert db.query(Team).count() == 0
+
+    # 3. Valid Team 1 submission succeeds
+    valid_t1 = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token1}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "members": [
+                _member_payload(
+                    "24091A0501",
+                    "Leader One",
+                    "Male",
+                    "A1",
+                    "leader1@college.edu",
+                    "9876543210",
+                    "leader1",
+                ),
+                _member_payload(
+                    "24091A0502",
+                    "Member Two",
+                    "Female",
+                    "A2",
+                    "member2@college.edu",
+                    "9876543211",
+                    "member2",
+                ),
+            ],
+        },
+    )
+    assert valid_t1.status_code == 201
+
+    # 4. Cross-team check-contact endpoint detects both TeamMember and Student duplicates
+    token3 = _student_login(client, "24091A0503", "10-05-2006")
+    chk1 = client.post(
+        "/api/teams/check-contact",
+        headers={"Authorization": f"Bearer {token3}"},
+        json={
+            "registration_number": "24091A0503",
+            "email": "LEADER1@COLLEGE.EDU",
+            "mobile_number": "9876543211",
+        },
+    )
+    assert chk1.status_code == 200
+    assert chk1.json()["email_available"] is False
+    assert chk1.json()["email_message"] == DUPLICATE_EMAIL_MESSAGE
+    assert chk1.json()["mobile_available"] is False
+    assert chk1.json()["mobile_message"] == DUPLICATE_MOBILE_MESSAGE
+
+    # Preloaded student (24091A0505) own email/mobile allowed for themselves, rejected for others
+    chk_other = client.post(
+        "/api/teams/check-contact",
+        headers={"Authorization": f"Bearer {token3}"},
+        json={
+            "registration_number": "24091A0503",
+            "email": "existing.student@college.edu",
+            "mobile_number": "9988776655",
+        },
+    )
+    assert chk_other.status_code == 200
+    assert chk_other.json()["email_available"] is False
+    assert chk_other.json()["mobile_available"] is False
+
+    chk_self = client.post(
+        "/api/teams/check-contact",
+        headers={"Authorization": f"Bearer {token3}"},
+        json={
+            "registration_number": "24091A0505",
+            "email": "existing.student@college.edu",
+            "mobile_number": "9988776655",
+        },
+    )
+    assert chk_self.status_code == 200
+    assert chk_self.json()["email_available"] is True
+    assert chk_self.json()["mobile_available"] is True
+
+    # 5. Cross-team duplicate email submission rejected cleanly without partial rows
+    dup_cross_email = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token3}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "members": [
+                _member_payload(
+                    "24091A0503",
+                    "Leader Two",
+                    "Female",
+                    "A4",
+                    "LEADER1@COLLEGE.EDU",
+                    "9876543212",
+                    "leader2",
+                ),
+                _member_payload(
+                    "24091A0504",
+                    "Member Four",
+                    "Male",
+                    "A5",
+                    "member4@college.edu",
+                    "9876543213",
+                    "member4",
+                ),
+            ],
+        },
+    )
+    assert dup_cross_email.status_code == 409
+    assert dup_cross_email.json()["detail"] == DUPLICATE_EMAIL_MESSAGE
+
+    # 6. Cross-team duplicate mobile submission rejected cleanly without partial rows
+    dup_cross_mobile = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token3}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "members": [
+                _member_payload(
+                    "24091A0503",
+                    "Leader Two",
+                    "Female",
+                    "A4",
+                    "leader2@college.edu",
+                    "9876543211",
+                    "leader2",
+                ),
+                _member_payload(
+                    "24091A0504",
+                    "Member Four",
+                    "Male",
+                    "A5",
+                    "member4@college.edu",
+                    "9876543213",
+                    "member4",
+                ),
+            ],
+        },
+    )
+    assert dup_cross_mobile.status_code == 409
+    assert dup_cross_mobile.json()["detail"] == DUPLICATE_MOBILE_MESSAGE
+
+    with SessionMaker() as db:
+        assert db.query(Team).count() == 1
+        assert db.query(TeamMember).count() == 2
+
+    # 7. DB-level unique constraints enforce uniqueness even at raw ORM level
+    with SessionMaker() as db:
+        db.add(
+            TeamMember(
+                team_id=1,
+                student_id=3,
+                is_leader=False,
+                member_order=3,
+                student_name="Leader Two",
+                registration_number="24091A0503",
+                gender="Female",
+                mobile_number="9876543299",
+                email="leader1@college.edu",
+                cgpa=8.5,
+                section="A4",
+                group_name="Group B",
+                github_url="https://github.com/dbcheck1",
+                linkedin_url="https://www.linkedin.com/in/dbcheck1",
+            )
+        )
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+
+        db.add(
+            TeamMember(
+                team_id=1,
+                student_id=4,
+                is_leader=False,
+                member_order=3,
+                student_name="Member Four",
+                registration_number="24091A0504",
+                gender="Male",
+                mobile_number="9876543210",
+                email="unique.dbcheck@college.edu",
+                cgpa=8.5,
+                section="A5",
+                group_name="Group B",
+                github_url="https://github.com/dbcheck2",
+                linkedin_url="https://www.linkedin.com/in/dbcheck2",
+            )
+        )
+        with pytest.raises(IntegrityError):
+            db.commit()
+        db.rollback()
+
+
+def test_phase3_admin_stats_without_team_distribution(isolated_env):
+    client, _ = isolated_env
+    token1 = _student_login(client, "24091A0501", "15-08-2006")
+    submit = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {token1}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "members": [
+                _member_payload(
+                    "24091A0501",
+                    "Leader One",
+                    "Male",
+                    "A1",
+                    "leader1@college.edu",
+                    "9876543210",
+                    "leader1",
+                ),
+                _member_payload(
+                    "24091A0502",
+                    "Member Two",
+                    "Female",
+                    "A2",
+                    "member2@college.edu",
+                    "9876543211",
+                    "member2",
+                ),
+            ],
+        },
+    )
+    assert submit.status_code == 201
+
+    admin_token = _admin_login(client)
+    stats_resp = client.get(
+        "/api/admin/stats",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert stats_resp.status_code == 200
+    stats = stats_resp.json()
+    assert stats["total_students"] == 5
+    assert stats["total_teams"] == 1
+    assert stats["total_registered_students"] == 2
+    assert stats["students_not_registered"] == 3
+    assert "group_a_teams" not in stats
+    assert "group_b_teams" not in stats
+    assert "section_breakdown" not in stats
+
+    # Admin students & teams endpoints still accessible
+    students_resp = client.get(
+        "/api/admin/students",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert students_resp.status_code == 200
+    assert len(students_resp.json()) == 5
+
+    teams_resp = client.get(
+        "/api/admin/teams",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert teams_resp.status_code == 200
+    assert len(teams_resp.json()) == 1
+    assert teams_resp.json()[0]["leader_registration_number"] == "24091A0501"
+
+    # Admin adding student with duplicate email/mobile rejects cleanly
+    dup_admin_add = client.post(
+        "/api/admin/students",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "registration_number": "24091A0599",
+            "name": "Duplicate Email Student",
+            "date_of_birth": "01/01/2006",
+            "email": "LEADER1@college.edu",
+        },
+    )
+    assert dup_admin_add.status_code == 409
+    assert dup_admin_add.json()["detail"] == DUPLICATE_EMAIL_MESSAGE

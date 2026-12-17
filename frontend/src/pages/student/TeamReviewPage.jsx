@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Navigate, useNavigate } from 'react-router-dom'
 import {
+  Crown,
   Edit3,
   ExternalLink,
   Lock,
@@ -12,6 +13,8 @@ import { useTeamDraft } from '../../context/TeamDraftContext'
 import {
   TERMS_VERSION,
   buildTermsConfirmationText,
+  normalizeEmail,
+  normalizeMobile,
   normalizeName,
   normalizeRegNo,
   validateTeamDraft,
@@ -70,8 +73,8 @@ export default function TeamReviewPage() {
           student_name: normalizeName(m.student_name),
           registration_number: normalizeRegNo(m.registration_number),
           gender: m.gender,
-          mobile_number: String(m.mobile_number).replace(/[\s-]/g, ''),
-          email: String(m.email).trim().toLowerCase(),
+          mobile_number: normalizeMobile(m.mobile_number),
+          email: normalizeEmail(m.email),
           cgpa: Number(Number(m.cgpa).toFixed(2)),
           section: m.section.trim().toUpperCase(),
           github_url: m.github_url.trim(),
@@ -172,10 +175,16 @@ export default function TeamReviewPage() {
                   }`}
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-bold text-[#010D47]">
                         Member {idx + 1}: {m.student_name}
                       </span>
+                      {idx === 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-[#010D47] border border-[#00FFFF]/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#00FFFF]">
+                          <Crown className="h-3 w-3 text-[#FF6600]" />
+                          TEAM LEADER
+                        </span>
+                      )}
                     </div>
                     <span className="rounded-full bg-slate-100 px-3 py-0.5 text-xs font-bold text-[#010D47]">
                       {m.registration_number} • Section: {m.section}

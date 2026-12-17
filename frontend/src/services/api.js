@@ -262,6 +262,11 @@ export const api = {
         expected_group,
       }),
     }),
+  checkTeamContact: ({ registration_number = null, email = null, mobile_number = null }) =>
+    request('/api/teams/check-contact', {
+      method: 'POST',
+      body: JSON.stringify({ registration_number, email, mobile_number }),
+    }),
   submitTeam: (payload) =>
     request('/api/teams/submit', {
       method: 'POST',

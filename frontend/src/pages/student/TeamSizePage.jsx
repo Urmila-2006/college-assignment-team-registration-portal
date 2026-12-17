@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { ArrowLeft, ArrowRight, Users } from 'lucide-react'
+import { ArrowLeft, ArrowRight, Crown, Users } from 'lucide-react'
 import { api } from '../../services/api'
 import { useTeamDraft } from '../../context/TeamDraftContext'
 import StepProgress from '../../components/StepProgress'
@@ -54,8 +54,8 @@ export default function TeamSizePage() {
               Select Your Team Size
             </h1>
             <p className="text-sm text-slate-500">
-              Choose 2, 3, or 4 members. You are automatically assigned as Team
-              Member 1.
+              Choose 2, 3, or 4 members. Team Member 1 is automatically assigned
+              as the Team Leader.
             </p>
           </div>
         </div>
@@ -100,8 +100,9 @@ export default function TeamSizePage() {
                     Member {idx + 1}
                   </span>
                   {idx === 0 ? (
-                    <span className="rounded-full bg-[#010D47] px-2.5 py-0.5 text-[11px] font-bold text-[#00FFFF]">
-                      Member 1 (You)
+                    <span className="inline-flex items-center gap-1 rounded-full bg-[#010D47] border border-[#00FFFF]/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#00FFFF]">
+                      <Crown className="h-3 w-3 text-[#FF6600]" />
+                      TEAM LEADER
                     </span>
                   ) : (
                     <span className="rounded-full bg-slate-200 px-2.5 py-0.5 text-[11px] font-semibold text-slate-700">

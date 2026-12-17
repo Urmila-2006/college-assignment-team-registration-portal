@@ -40,6 +40,20 @@ class Student(Base):
             "cgpa IS NULL OR (cgpa >= 0 AND cgpa <= 10)",
             name="ck_students_cgpa",
         ),
+        Index(
+            "uq_students_email_lower_not_null",
+            text("lower(email)"),
+            unique=True,
+            postgresql_where=text("email IS NOT NULL AND email <> ''"),
+            sqlite_where=text("email IS NOT NULL AND email <> ''"),
+        ),
+        Index(
+            "uq_students_mobile_not_null",
+            "mobile_number",
+            unique=True,
+            postgresql_where=text("mobile_number IS NOT NULL AND mobile_number <> ''"),
+            sqlite_where=text("mobile_number IS NOT NULL AND mobile_number <> ''"),
+        ),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -151,6 +165,8 @@ class TeamMember(Base):
         ),
         Index("uq_team_members_github_url_lower", text("lower(github_url)"), unique=True),
         Index("uq_team_members_linkedin_url_lower", text("lower(linkedin_url)"), unique=True),
+        Index("uq_team_members_email_lower", text("lower(email)"), unique=True),
+        Index("uq_team_members_mobile_number", "mobile_number", unique=True),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)

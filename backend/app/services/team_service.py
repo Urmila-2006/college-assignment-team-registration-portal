@@ -21,6 +21,8 @@ from app.models import (
     TermsAcceptance,
 )
 from app.schemas import (
+    CheckContactRequest,
+    CheckContactResponse,
     EmailDeliverySummary,
     EmailLogItem,
     TeamMemberResponse,
@@ -31,10 +33,15 @@ from app.schemas import (
     VerifyMemberResponse,
 )
 from app.services.validation import (
+    DUPLICATE_EMAIL_MESSAGE,
+    DUPLICATE_MOBILE_MESSAGE,
     TEAM_BATCH_COUNTER_KEY,
     TEAM_BATCH_PREFIX,
     build_terms_confirmation_text,
     get_group_for_section,
+    normalize_email,
+    normalize_mobile,
+    normalize_reg_no,
     resolve_student_group_display,
 )
 
@@ -144,6 +151,79 @@ NOT_FOUND_MESSAGE = (
 ALREADY_REGISTERED_MESSAGE = (
     "Member is already registered. Please select another member."
 )
+
+
+def find_contact_conflicts(
+    db: Session,
+    *,
+    email: str | None = None,
+    mobile_number: str | None = None,
+    exclude_student_id: int | None = None,
+) -> tuple[bool, bool]:
+    """Return (email_conflict, mobile_conflict) across all teams and students."""
+    email_conflict = False
+    mobile_conflict = False
+
+    norm_email = normalize_email(email)
+    if norm_email:
+        tm_email_query = select(TeamMember.id).where(
+            func.lower(func.trim(TeamMember.email)) == norm_email
+        )
+        st_email_query = select(Student.id).where(
+            Student.email.isnot(None),
+            func.lower(func.trim(Student.email)) == norm_email,
+        )
+        if exclude_student_id is not None:
+            tm_email_query = tm_email_query.where(TeamMember.student_id != exclude_student_id)
+            st_email_query = st_email_query.where(Student.id != exclude_student_id)
+        email_conflict = (
+            db.execute(tm_email_query.limit(1)).scalar_one_or_none() is not None
+            or db.execute(st_email_query.limit(1)).scalar_one_or_none() is not None
+        )
+
+    norm_mobile = normalize_mobile(mobile_number)
+    if norm_mobile:
+        tm_mobile_query = select(TeamMember.id).where(
+            TeamMember.mobile_number == norm_mobile
+        )
+        st_mobile_query = select(Student.id).where(
+            Student.mobile_number.isnot(None),
+            Student.mobile_number == norm_mobile,
+        )
+        if exclude_student_id is not None:
+            tm_mobile_query = tm_mobile_query.where(TeamMember.student_id != exclude_student_id)
+            st_mobile_query = st_mobile_query.where(Student.id != exclude_student_id)
+        mobile_conflict = (
+            db.execute(tm_mobile_query.limit(1)).scalar_one_or_none() is not None
+            or db.execute(st_mobile_query.limit(1)).scalar_one_or_none() is not None
+        )
+
+    return email_conflict, mobile_conflict
+
+
+def check_contact_uniqueness(db: Session, req: CheckContactRequest) -> CheckContactResponse:
+    exclude_student_id: int | None = None
+    if req.registration_number:
+        matched = (
+            db.query(Student.id)
+            .filter(Student.registration_number == normalize_reg_no(req.registration_number))
+            .first()
+        )
+        if matched is not None:
+            exclude_student_id = matched[0]
+
+    email_conflict, mobile_conflict = find_contact_conflicts(
+        db,
+        email=req.email,
+        mobile_number=req.mobile_number,
+        exclude_student_id=exclude_student_id,
+    )
+    return CheckContactResponse(
+        email_available=not email_conflict,
+        email_message=DUPLICATE_EMAIL_MESSAGE if email_conflict else None,
+        mobile_available=not mobile_conflict,
+        mobile_message=DUPLICATE_MOBILE_MESSAGE if mobile_conflict else None,
+    )
 
 
 def verify_member_eligibility(
@@ -297,6 +377,41 @@ def submit_team(
                 detail=f"{ALREADY_REGISTERED_MESSAGE} ({', '.join(taken_regs)})",
             )
 
+        # Normalize & validate uniqueness of email and mobile across team and database
+        normalized_emails = [normalize_email(m.email) for m in req.members]
+        normalized_mobiles = [normalize_mobile(m.mobile_number) for m in req.members]
+        if len(set(normalized_emails)) != len(normalized_emails):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=DUPLICATE_EMAIL_MESSAGE,
+            )
+        if len(set(normalized_mobiles)) != len(normalized_mobiles):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=DUPLICATE_MOBILE_MESSAGE,
+            )
+
+        for member, norm_email, norm_mobile in zip(
+            req.members, normalized_emails, normalized_mobiles
+        ):
+            db_student = students_by_reg[member.registration_number]
+            email_conflict, mobile_conflict = find_contact_conflicts(
+                db,
+                email=norm_email,
+                mobile_number=norm_mobile,
+                exclude_student_id=db_student.id,
+            )
+            if email_conflict:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=DUPLICATE_EMAIL_MESSAGE,
+                )
+            if mobile_conflict:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail=DUPLICATE_MOBILE_MESSAGE,
+                )
+
         github_urls = [m.github_url.lower() for m in req.members if m.github_url]
         if github_urls:
             dup_github = (
@@ -388,8 +503,8 @@ def submit_team(
                     student_name=db_student.name,
                     registration_number=db_student.registration_number,
                     gender=db_student.gender,
-                    mobile_number=member.mobile_number,
-                    email=member.email,
+                    mobile_number=normalize_mobile(member.mobile_number),
+                    email=normalize_email(member.email),
                     cgpa=member.cgpa,
                     section=member_section,
                     group_name=get_group_for_section(member_section),
@@ -415,7 +530,11 @@ def submit_team(
     except IntegrityError as exc:
         db.rollback()
         err_msg = str(exc.orig or exc).lower()
-        if "github" in err_msg:
+        if "email" in err_msg:
+            detail = DUPLICATE_EMAIL_MESSAGE
+        elif "mobile" in err_msg:
+            detail = DUPLICATE_MOBILE_MESSAGE
+        elif "github" in err_msg:
             detail = "GitHub profile URL is already registered to another student."
         elif "linkedin" in err_msg:
             detail = "LinkedIn profile URL is already registered to another student."

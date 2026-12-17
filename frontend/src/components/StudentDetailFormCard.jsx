@@ -1,8 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { AlertCircle, CheckCircle2, Loader2 } from 'lucide-react'
+import { AlertCircle, CheckCircle2, Crown, Loader2 } from 'lucide-react'
 import { api } from '../services/api'
 import {
+  DUPLICATE_EMAIL_MESSAGE,
+  DUPLICATE_MOBILE_MESSAGE,
+  EMAIL_REGEX,
+  MOBILE_REGEX,
   REG_NO_REGEX,
+  normalizeEmail,
+  normalizeMobile,
   normalizeRegNo,
 } from '../services/validation'
 
@@ -21,7 +27,11 @@ export default function StudentDetailFormCard({
   )
 
   const regNo = normalizeRegNo(member.registration_number)
+  const cleanEmail = normalizeEmail(member.email)
+  const cleanMobile = normalizeMobile(member.mobile_number)
   const displayVerifyError = member.verifyError || ''
+  const displayEmailError = member.contactErrors?.email || errors.email || ''
+  const displayMobileError = member.contactErrors?.mobile_number || errors.mobile_number || ''
 
   const otherRegs = allMembers
     .filter((_, idx) => idx !== index)
@@ -29,11 +39,29 @@ export default function StudentDetailFormCard({
     .filter(Boolean)
   const otherRegsKey = otherRegs.join('|')
 
+  const otherEmails = allMembers
+    .filter((_, idx) => idx !== index)
+    .map((m) => normalizeEmail(m.email))
+    .filter(Boolean)
+  const otherEmailsKey = otherEmails.join('|')
+
+  const otherMobiles = allMembers
+    .filter((_, idx) => idx !== index)
+    .map((m) => normalizeMobile(m.mobile_number))
+    .filter(Boolean)
+  const otherMobilesKey = otherMobiles.join('|')
+
   const handleField = (field, value) => {
     if (field === 'student_name' || field === 'gender' || field === 'section') {
       return
     }
     const patch = { [field]: value }
+    if (field === 'email') {
+      patch.contactErrors = { ...(member.contactErrors || {}), email: '' }
+    }
+    if (field === 'mobile_number') {
+      patch.contactErrors = { ...(member.contactErrors || {}), mobile_number: '' }
+    }
     if (!isLeader && field === 'registration_number') {
       lastCompletedRegRef.current = ''
       patch.student_name = ''
@@ -194,11 +222,68 @@ export default function StudentDetailFormCard({
     return () => clearTimeout(timer)
   }, [regNo, otherRegsKey, isLeader]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  useEffect(() => {
+    let active = true
+    const currentEmailErr = member.contactErrors?.email || ''
+    const currentMobileErr = member.contactErrors?.mobile_number || ''
+
+    const localEmailErr =
+      cleanEmail && otherEmails.includes(cleanEmail) ? DUPLICATE_EMAIL_MESSAGE : ''
+    const localMobileErr =
+      cleanMobile && otherMobiles.includes(cleanMobile) ? DUPLICATE_MOBILE_MESSAGE : ''
+
+    const needsServerEmail = Boolean(!localEmailErr && EMAIL_REGEX.test(cleanEmail))
+    const needsServerMobile = Boolean(!localMobileErr && MOBILE_REGEX.test(cleanMobile))
+
+    if (!needsServerEmail && !needsServerMobile) {
+      if (currentEmailErr !== localEmailErr || currentMobileErr !== localMobileErr) {
+        onChange(index, {
+          contactErrors: {
+            email: localEmailErr,
+            mobile_number: localMobileErr,
+          },
+        })
+      }
+      return
+    }
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api.checkTeamContact({
+          registration_number: regNo || null,
+          email: needsServerEmail ? cleanEmail : null,
+          mobile_number: needsServerMobile ? cleanMobile : null,
+        })
+        if (!active) return
+        const nextEmailErr = localEmailErr || (!res.email_available ? res.email_message || DUPLICATE_EMAIL_MESSAGE : '')
+        const nextMobileErr = localMobileErr || (!res.mobile_available ? res.mobile_message || DUPLICATE_MOBILE_MESSAGE : '')
+        if (currentEmailErr !== nextEmailErr || currentMobileErr !== nextMobileErr) {
+          onChange(index, {
+            contactErrors: {
+              email: nextEmailErr,
+              mobile_number: nextMobileErr,
+            },
+          })
+        }
+      } catch {
+        // Ignore transient network errors; submit validation still enforces uniqueness
+      }
+    }, 350)
+
+    return () => {
+      active = false
+      clearTimeout(timer)
+    }
+  }, [cleanEmail, cleanMobile, regNo, otherEmailsKey, otherMobilesKey]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const inputClass = (field, disabled = false) =>
     `w-full rounded-lg border px-3 py-2 text-sm transition focus:outline-none focus:ring-2 ${
       disabled
         ? 'bg-[#F5F7FC] text-slate-700 border-slate-200 cursor-not-allowed'
-        : errors[field] || (field === 'registration_number' && displayVerifyError)
+        : errors[field] ||
+          (field === 'registration_number' && displayVerifyError) ||
+          (field === 'email' && displayEmailError) ||
+          (field === 'mobile_number' && displayMobileError)
         ? 'border-red-400 bg-red-50/40 focus:ring-red-200'
         : 'border-slate-300 bg-white text-[#010D47] focus:border-[#010D47] focus:ring-[#00FFFF]/30'
     }`
@@ -213,6 +298,12 @@ export default function StudentDetailFormCard({
           <h3 className="text-sm sm:text-base font-bold">
             Team Member {index + 1}
           </h3>
+          {isLeader && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-[#010D47] border border-[#00FFFF]/40 px-2.5 py-0.5 text-[11px] font-bold uppercase tracking-wider text-[#00FFFF]">
+              <Crown className="h-3 w-3 text-[#FF6600]" />
+              TEAM LEADER
+            </span>
+          )}
         </div>
 
         {verifying && (
@@ -361,11 +452,18 @@ export default function StudentDetailFormCard({
               type="email"
               value={member.email}
               onChange={(e) => handleField('email', e.target.value)}
+              onBlur={() => {
+                if (member.email && member.email !== normalizeEmail(member.email)) {
+                  handleField('email', normalizeEmail(member.email))
+                }
+              }}
               placeholder="student@college.edu"
               className={inputClass('email')}
             />
-            {errors.email && (
-              <p className="mt-1 text-xs text-red-600">{errors.email}</p>
+            {displayEmailError && (
+              <p role="alert" className="mt-1 text-xs font-medium text-red-600">
+                {displayEmailError}
+              </p>
             )}
           </div>
 
@@ -379,16 +477,21 @@ export default function StudentDetailFormCard({
             <input
               id={`mobile-${index}`}
               type="tel"
-              maxLength={10}
+              maxLength={14}
               value={member.mobile_number}
               onChange={(e) =>
-                handleField('mobile_number', e.target.value.replace(/[^\d]/g, '').slice(0, 10))
+                handleField(
+                  'mobile_number',
+                  normalizeMobile(e.target.value).replace(/[^\d]/g, '').slice(0, 10)
+                )
               }
               placeholder="10-digit Indian mobile (6–9...)"
               className={inputClass('mobile_number')}
             />
-            {errors.mobile_number && (
-              <p className="mt-1 text-xs text-red-600">{errors.mobile_number}</p>
+            {displayMobileError && (
+              <p role="alert" className="mt-1 text-xs font-medium text-red-600">
+                {displayMobileError}
+              </p>
             )}
           </div>
 

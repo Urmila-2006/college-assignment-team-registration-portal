@@ -136,6 +136,39 @@ def normalize_name(value: str) -> str:
     return " ".join(value.strip().split())
 
 
+DUPLICATE_EMAIL_MESSAGE = (
+    "This email address is already registered. Please use a different email address."
+)
+DUPLICATE_MOBILE_MESSAGE = (
+    "This mobile number is already registered. Please use a different mobile number."
+)
+
+
+def normalize_email(value: str | None) -> str:
+    return str(value or "").strip().lower()
+
+
+def normalize_mobile(value: str | None) -> str:
+    cleaned = re.sub(r"[\s\-()]+", "", str(value or "").strip())
+    if cleaned.startswith("+91") and len(cleaned) == 13 and cleaned[3:].isdigit():
+        cleaned = cleaned[3:]
+    elif (
+        cleaned.startswith("91")
+        and len(cleaned) == 12
+        and cleaned[2] in "6789"
+        and cleaned.isdigit()
+    ):
+        cleaned = cleaned[2:]
+    elif (
+        cleaned.startswith("0")
+        and len(cleaned) == 11
+        and cleaned[1] in "6789"
+        and cleaned.isdigit()
+    ):
+        cleaned = cleaned[1:]
+    return cleaned
+
+
 def normalize_github_url(value: str) -> str:
     raw = value.strip()
     if not raw:

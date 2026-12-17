@@ -12,7 +12,6 @@ import {
   UserMinus,
   Users,
 } from 'lucide-react'
-import { ALL_SECTIONS } from '../../services/validation'
 import { api } from '../../services/api'
 import { AdminDashboardSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
@@ -122,14 +121,6 @@ export default function AdminDashboardPage() {
     },
   ]
 
-  const teamSizeCards = [
-    { label: '2-Member Teams', value: stats.two_member_teams },
-    { label: '3-Member Teams', value: stats.three_member_teams },
-    { label: '4-Member Teams', value: stats.four_member_teams },
-  ]
-
-  const sectionCounts = stats.section_breakdown || {}
-
   const progressPct =
     stats.total_students > 0
       ? Math.round((stats.total_registered_students / stats.total_students) * 100)
@@ -199,49 +190,6 @@ export default function AdminDashboardPage() {
             className="h-full rounded-full bg-[#010D47] transition-all"
             style={{ width: `${progressPct}%` }}
           />
-        </div>
-      </div>
-
-      {/* Team Sizes & Section Distribution (A1-A6, No Group A/B) */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
-        <div className="portal-card p-5 lg:col-span-5 space-y-3">
-          <h2 className="text-sm font-bold uppercase tracking-wide text-[#010D47]">
-            Teams by Size
-          </h2>
-          <div className="grid grid-cols-3 gap-3">
-            {teamSizeCards.map((tc) => (
-              <div
-                key={tc.label}
-                className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3 text-center"
-              >
-                <p className="text-[11px] font-bold uppercase text-slate-500">
-                  {tc.label}
-                </p>
-                <p className="mt-1 text-2xl font-black text-[#010D47]">
-                  {tc.value}
-                </p>
-              </div>
-            ))}
-          </div>
-        </div>
-
-        <div className="portal-card p-5 lg:col-span-7 space-y-3">
-          <h2 className="text-sm font-bold uppercase tracking-wide text-[#010D47]">
-            Student Distribution Across Sections (A1–A6)
-          </h2>
-          <div className="grid grid-cols-3 gap-2.5 sm:grid-cols-6">
-            {ALL_SECTIONS.map((sec) => (
-              <div
-                key={sec}
-                className="rounded-xl border border-slate-200 bg-[#F5F7FC] p-3 text-center"
-              >
-                <p className="text-xs font-bold text-[#010D47]">{sec}</p>
-                <p className="mt-1 text-xl font-black text-[#010D47]">
-                  {sectionCounts[sec] ?? 0}
-                </p>
-              </div>
-            ))}
-          </div>
         </div>
       </div>
 
