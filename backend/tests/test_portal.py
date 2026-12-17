@@ -490,22 +490,21 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     )
     assert reg_xlsx.status_code == 200
     ws_reg = load_workbook(BytesIO(reg_xlsx.content)).active
-    assert [ws_reg.cell(row=1, column=c).value for c in range(1, 14)] == [
-        "S.No",
-        "Registration Number",
+    assert [ws_reg.cell(row=1, column=c).value for c in range(1, 11)] == [
+        "Team Number",
         "Student Name",
-        "Gender",
-        "Section",
-        "Email Address",
+        "Registration Number",
         "Mobile Number",
-        "Team ID",
-        "Team Leader",
-        "Team Size",
+        "Email ID",
+        "Gender",
         "CGPA",
-        "GitHub Profile URL",
-        "LinkedIn Profile URL",
+        "Section",
+        "GitHub Link",
+        "LinkedIn Link",
     ]
     assert ws_reg.max_row == 5  # 1 header + 4 registered students
+    assert "A2:A3" in {str(r) for r in ws_reg.merged_cells.ranges}
+    assert str(ws_reg.cell(row=2, column=2).value).endswith(" (Leader)")
 
     unreg_resp = client.get(
         "/api/admin/reports/Not_Registered_Students.xlsx",
@@ -532,7 +531,8 @@ def test_end_to_end_registration_validation_locking_and_excel(client: TestClient
     )
     assert two_resp.status_code == 200
     ws_2 = load_workbook(BytesIO(two_resp.content)).active
-    assert ws_2.max_row == 3  # 1 header + 2 teams of size 2
+    assert ws_2.max_row == 5  # 1 header + 4 member rows across 2 teams of size 2
+    assert "A2:A3" in {str(r) for r in ws_2.merged_cells.ranges}
 
     complete_stu = client.get(
         "/api/admin/reports/Complete_Student_Database.xlsx",

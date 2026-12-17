@@ -21,10 +21,10 @@ REPORT_FILENAMES = (
 )
 
 HEADER_FILL = PatternFill(
-    start_color="FF010D47", end_color="FF010D47", fill_type="solid"
+    start_color="FF166534", end_color="FF166534", fill_type="solid"
 )
 EVEN_ROW_FILL = PatternFill(
-    start_color="FFF5F7FC", end_color="FFF5F7FC", fill_type="solid"
+    start_color="FFF0FDF4", end_color="FFF0FDF4", fill_type="solid"
 )
 ODD_ROW_FILL = PatternFill(
     start_color="FFFFFFFF", end_color="FFFFFFFF", fill_type="solid"
@@ -90,83 +90,97 @@ def _to_xlsx_bytes(wb: Workbook) -> bytes:
     return buf.getvalue()
 
 
+TEAM_REPORT_HEADERS = [
+    "Team Number",
+    "Student Name",
+    "Registration Number",
+    "Mobile Number",
+    "Email ID",
+    "Gender",
+    "CGPA",
+    "Section",
+    "GitHub Link",
+    "LinkedIn Link",
+]
+
+
+def _write_grouped_team_sheet(ws, teams: list[Team]) -> None:
+    """Populate a team worksheet matching the merged Team Number A-J template."""
+    _style_header_row(ws, TEAM_REPORT_HEADERS)
+    current_row = 2
+
+    for t_idx, team in enumerate(teams):
+        members_sorted = sorted(team.members, key=lambda m: m.member_order)
+        if not members_sorted:
+            continue
+        fill = EVEN_ROW_FILL if t_idx % 2 == 0 else ODD_ROW_FILL
+        team_start_row = current_row
+        team_end_row = current_row + len(members_sorted) - 1
+
+        for m_idx, m in enumerate(members_sorted):
+            is_first = m_idx == 0
+            is_last = m_idx == len(members_sorted) - 1
+            display_name = (
+                f"{m.student_name} (Leader)" if m.is_leader else m.student_name
+            )
+            ws.append(
+                [
+                    team.team_number if is_first else None,
+                    display_name,
+                    m.registration_number,
+                    m.mobile_number,
+                    m.email,
+                    m.gender,
+                    float(m.cgpa),
+                    m.section,
+                    m.github_url,
+                    m.linkedin_url,
+                ]
+            )
+            bottom_side = TEAM_END_SIDE if is_last else THIN_SIDE
+            for col_idx in range(1, len(TEAM_REPORT_HEADERS) + 1):
+                cell = ws.cell(row=current_row, column=col_idx)
+                cell.fill = fill
+                cell.font = LEADER_FONT if col_idx == 1 or m.is_leader else MEMBER_FONT
+                cell.border = Border(
+                    left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=bottom_side
+                )
+                cell.alignment = Alignment(
+                    horizontal="left" if col_idx in (2, 5, 9, 10) else "center",
+                    vertical="center",
+                )
+                if col_idx == 7 and cell.value is not None:
+                    cell.number_format = "0.00"
+                elif col_idx in (9, 10):
+                    _apply_hyperlink_if_url(cell)
+            ws.row_dimensions[current_row].height = 20
+            current_row += 1
+
+        if team_end_row > team_start_row:
+            ws.merge_cells(
+                start_row=team_start_row,
+                start_column=1,
+                end_row=team_end_row,
+                end_column=1,
+            )
+        merged_cell = ws.cell(row=team_start_row, column=1)
+        merged_cell.alignment = Alignment(horizontal="center", vertical="center")
+        merged_cell.font = LEADER_FONT
+
+    _finalize_sheet(ws, len(TEAM_REPORT_HEADERS), current_row - 1)
+
+
 def build_registered_students_excel_bytes(db: Session) -> bytes:
-    headers = [
-        "S.No",
-        "Registration Number",
-        "Student Name",
-        "Gender",
-        "Section",
-        "Email Address",
-        "Mobile Number",
-        "Team ID",
-        "Team Leader",
-        "Team Size",
-        "CGPA",
-        "GitHub Profile URL",
-        "LinkedIn Profile URL",
-    ]
-    members = (
-        db.query(TeamMember)
-        .join(Team, TeamMember.team_id == Team.id)
-        .options(
-            joinedload(TeamMember.student),
-            joinedload(TeamMember.team).joinedload(Team.leader),
-        )
-        .order_by(Team.team_number.asc(), TeamMember.member_order.asc())
+    teams = (
+        db.query(Team)
+        .options(joinedload(Team.members))
+        .order_by(Team.team_number.asc())
         .all()
     )
-
     wb = Workbook()
     ws = wb.active
     ws.title = "Registered_Students"
-    _style_header_row(ws, headers)
-
-    seen_student_ids: set[int] = set()
-    row_num = 2
-    serial = 1
-    for m in members:
-        if m.student_id in seen_student_ids:
-            continue
-        seen_student_ids.add(m.student_id)
-        team = m.team
-        leader_name = team.leader.name if team and team.leader else ""
-        ws.append(
-            [
-                serial,
-                m.registration_number,
-                m.student_name,
-                m.gender,
-                m.section,
-                m.email,
-                m.mobile_number,
-                team.team_number if team else "",
-                leader_name,
-                team.team_size if team else None,
-                float(m.cgpa),
-                m.github_url,
-                m.linkedin_url,
-            ]
-        )
-        fill = EVEN_ROW_FILL if serial % 2 == 1 else ODD_ROW_FILL
-        for col_idx in range(1, len(headers) + 1):
-            cell = ws.cell(row=row_num, column=col_idx)
-            cell.fill = fill
-            cell.font = LEADER_FONT if m.is_leader and col_idx == 3 else MEMBER_FONT
-            cell.border = CELL_BORDER
-            cell.alignment = Alignment(
-                horizontal="center" if col_idx in (1, 2, 4, 5, 7, 8, 10, 11) else "left",
-                vertical="center",
-            )
-            if col_idx == 11:
-                cell.number_format = "0.00"
-            elif col_idx in (12, 13):
-                _apply_hyperlink_if_url(cell)
-        ws.row_dimensions[row_num].height = 20
-        serial += 1
-        row_num += 1
-
-    _finalize_sheet(ws, len(headers), row_num - 1)
+    _write_grouped_team_sheet(ws, teams)
     return _to_xlsx_bytes(wb)
 
 
@@ -228,84 +242,17 @@ def build_not_registered_students_excel_bytes(db: Session) -> bytes:
 
 
 def build_team_size_excel_bytes(db: Session, team_size: int) -> bytes:
-    headers = ["Team ID", "Team Leader", "Team Size"]
-    for idx in range(1, team_size + 1):
-        prefix = f"Member {idx}"
-        headers.extend(
-            [
-                f"{prefix} Registration Number",
-                f"{prefix} Name",
-                f"{prefix} Gender",
-                f"{prefix} Section",
-                f"{prefix} Email",
-                f"{prefix} Mobile Number",
-                f"{prefix} CGPA",
-                f"{prefix} GitHub URL",
-                f"{prefix} LinkedIn URL",
-            ]
-        )
-
     teams = (
         db.query(Team)
-        .options(
-            joinedload(Team.members).joinedload(TeamMember.student),
-            joinedload(Team.leader),
-        )
+        .options(joinedload(Team.members))
         .filter(Team.team_size == team_size)
         .order_by(Team.team_number.asc())
         .all()
     )
-
     wb = Workbook()
     ws = wb.active
     ws.title = f"{team_size}_Member_Teams"
-    _style_header_row(ws, headers)
-
-    row_num = 2
-    for t_idx, team in enumerate(teams, start=1):
-        members_sorted = sorted(team.members, key=lambda m: m.member_order)
-        leader_name = team.leader.name if team.leader else (
-            members_sorted[0].student_name if members_sorted else ""
-        )
-        row_values: list[object] = [team.team_number, leader_name, team.team_size]
-        url_col_indices: list[int] = []
-        cgpa_col_indices: list[int] = []
-
-        for m in members_sorted[:team_size]:
-            base_col = len(row_values) + 1
-            row_values.extend(
-                [
-                    m.registration_number,
-                    m.student_name,
-                    m.gender,
-                    m.section,
-                    m.email,
-                    m.mobile_number,
-                    float(m.cgpa),
-                    m.github_url,
-                    m.linkedin_url,
-                ]
-            )
-            cgpa_col_indices.append(base_col + 6)
-            url_col_indices.extend([base_col + 7, base_col + 8])
-
-        ws.append(row_values)
-        fill = EVEN_ROW_FILL if t_idx % 2 == 1 else ODD_ROW_FILL
-        for col_idx in range(1, len(headers) + 1):
-            cell = ws.cell(row=row_num, column=col_idx)
-            cell.fill = fill
-            cell.font = LEADER_FONT if col_idx == 1 else MEMBER_FONT
-            cell.border = CELL_BORDER
-            cell.alignment = Alignment(horizontal="center", vertical="center")
-            if col_idx in cgpa_col_indices and cell.value is not None:
-                cell.number_format = "0.00"
-            elif col_idx in url_col_indices:
-                cell.alignment = Alignment(horizontal="left", vertical="center")
-                _apply_hyperlink_if_url(cell)
-        ws.row_dimensions[row_num].height = 21
-        row_num += 1
-
-    _finalize_sheet(ws, len(headers), row_num - 1)
+    _write_grouped_team_sheet(ws, teams)
     return _to_xlsx_bytes(wb)
 
 
@@ -363,101 +310,16 @@ def build_complete_student_database_excel_bytes(db: Session) -> bytes:
 
 
 def build_complete_team_details_excel_bytes(db: Session) -> bytes:
-    headers = [
-        "Team ID",
-        "Team Leader",
-        "Team Size",
-        "Registration Date",
-        "Member Role",
-        "Registration Number",
-        "Student Name",
-        "Gender",
-        "Section",
-        "Email Address",
-        "Mobile Number",
-        "CGPA",
-        "GitHub Profile URL",
-        "LinkedIn Profile URL",
-    ]
     teams = (
         db.query(Team)
-        .options(
-            joinedload(Team.members).joinedload(TeamMember.student),
-            joinedload(Team.leader),
-        )
+        .options(joinedload(Team.members))
         .order_by(Team.team_number.asc())
         .all()
     )
-
     wb = Workbook()
     ws = wb.active
     ws.title = "Complete_Team_Details"
-    _style_header_row(ws, headers)
-
-    current_row = 2
-    for t_idx, team in enumerate(teams):
-        members_sorted = sorted(team.members, key=lambda m: m.member_order)
-        if not members_sorted:
-            continue
-        fill = EVEN_ROW_FILL if t_idx % 2 == 0 else ODD_ROW_FILL
-        leader_name = team.leader.name if team.leader else members_sorted[0].student_name
-        reg_date = team.submitted_at.strftime("%d/%m/%Y %H:%M") if team.submitted_at else ""
-        team_start_row = current_row
-        team_end_row = current_row + len(members_sorted) - 1
-
-        for m_idx, m in enumerate(members_sorted):
-            is_first = m_idx == 0
-            is_last = m_idx == len(members_sorted) - 1
-            ws.append(
-                [
-                    team.team_number if is_first else None,
-                    leader_name if is_first else None,
-                    team.team_size if is_first else None,
-                    reg_date if is_first else None,
-                    "Team Leader" if m.is_leader else f"Member {m.member_order}",
-                    m.registration_number,
-                    m.student_name,
-                    m.gender,
-                    m.section,
-                    m.email,
-                    m.mobile_number,
-                    float(m.cgpa),
-                    m.github_url,
-                    m.linkedin_url,
-                ]
-            )
-            bottom_side = TEAM_END_SIDE if is_last else THIN_SIDE
-            for col_idx in range(1, len(headers) + 1):
-                cell = ws.cell(row=current_row, column=col_idx)
-                cell.fill = fill
-                cell.font = LEADER_FONT if col_idx == 1 or m.is_leader else MEMBER_FONT
-                cell.border = Border(
-                    left=THIN_SIDE, right=THIN_SIDE, top=THIN_SIDE, bottom=bottom_side
-                )
-                cell.alignment = Alignment(
-                    horizontal="left" if col_idx in (2, 7, 10, 13, 14) else "center",
-                    vertical="center",
-                )
-                if col_idx == 12:
-                    cell.number_format = "0.00"
-                elif col_idx in (13, 14):
-                    _apply_hyperlink_if_url(cell)
-            ws.row_dimensions[current_row].height = 20
-            current_row += 1
-
-        if team_end_row > team_start_row:
-            for merge_col in (1, 2, 3, 4):
-                ws.merge_cells(
-                    start_row=team_start_row,
-                    start_column=merge_col,
-                    end_row=team_end_row,
-                    end_column=merge_col,
-                )
-                c = ws.cell(row=team_start_row, column=merge_col)
-                c.alignment = Alignment(horizontal="center", vertical="center")
-                c.font = LEADER_FONT
-
-    _finalize_sheet(ws, len(headers), current_row - 1)
+    _write_grouped_team_sheet(ws, teams)
     return _to_xlsx_bytes(wb)
 
 

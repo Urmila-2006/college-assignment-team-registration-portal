@@ -811,4 +811,37 @@ def test_phase5_student_management_sync_4_member_team(isolated_env):
     assert paged_resp.json()["total"] == 5
     assert len(paged_resp.json()["items"]) == 2
 
+    # Verify grouped Excel format matching Team Number A-J layout
+    from io import BytesIO
+    from openpyxl import load_workbook
+
+    rep = client.get(
+        "/api/admin/reports/Four_Member_Teams.xlsx",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert rep.status_code == 200
+    ws = load_workbook(BytesIO(rep.content)).active
+    assert [ws.cell(row=1, column=c).value for c in range(1, 11)] == [
+        "Team Number",
+        "Student Name",
+        "Registration Number",
+        "Mobile Number",
+        "Email ID",
+        "Gender",
+        "CGPA",
+        "Section",
+        "GitHub Link",
+        "LinkedIn Link",
+    ]
+    assert ws.freeze_panes == "A2"
+    assert ws.auto_filter.ref == "A1:J5"
+    assert ws.cell(row=1, column=1).fill.start_color.rgb == "FF166534"
+    assert ws.cell(row=2, column=1).fill.start_color.rgb == "FFF0FDF4"
+    assert "A2:A5" in {str(r) for r in ws.merged_cells.ranges}
+    assert ws.cell(row=2, column=1).value == "24CSE001"
+    assert ws.cell(row=2, column=2).value == "Leader One (Leader)"
+    assert ws.cell(row=3, column=2).value == "Member Two"
+    assert ws.cell(row=2, column=7).number_format == "0.00"
+    assert ws.cell(row=2, column=9).hyperlink.target == "https://github.com/mem1"
+
 

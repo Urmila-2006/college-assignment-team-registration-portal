@@ -18,7 +18,7 @@ const REPORT_CARDS = [
     filename: 'Registered_Students.xlsx',
     title: '1. Registered Students',
     description:
-      'All students belonging to registered teams with HTNO, Section, Team ID, Leader, CGPA & links.',
+      'All registered teams grouped with merged Team Number, (Leader) label, HTNO, Mobile, Email, Gender, CGPA, Section & links.',
     icon: UserCheck,
     statKey: 'registered_students',
     statLabel: 'Students',
@@ -36,7 +36,7 @@ const REPORT_CARDS = [
     filename: 'Two_Member_Teams.xlsx',
     title: '3. Two-Member Teams',
     description:
-      'All registered 2-member teams with full Member 1 & Member 2 details on each row.',
+      'All registered 2-member teams formatted with merged Team Number, (Leader) label, Contact, CGPA, Section & profile links.',
     icon: Users,
     statKey: 'two_member_teams',
     statLabel: 'Teams',
@@ -45,7 +45,7 @@ const REPORT_CARDS = [
     filename: 'Three_Member_Teams.xlsx',
     title: '4. Three-Member Teams',
     description:
-      'All registered 3-member teams with complete Member 1, Member 2, and Member 3 columns.',
+      'All registered 3-member teams formatted with merged Team Number, (Leader) label, Contact, CGPA, Section & profile links.',
     icon: Users,
     statKey: 'three_member_teams',
     statLabel: 'Teams',
@@ -54,7 +54,7 @@ const REPORT_CARDS = [
     filename: 'Four_Member_Teams.xlsx',
     title: '5. Four-Member Teams',
     description:
-      'All registered 4-member teams with complete Member 1 through Member 4 columns.',
+      'All registered 4-member teams formatted with merged Team Number, (Leader) label, Contact, CGPA, Section & profile links.',
     icon: Users,
     statKey: 'four_member_teams',
     statLabel: 'Teams',
@@ -72,7 +72,7 @@ const REPORT_CARDS = [
     filename: 'Complete_Team_Details.xlsx',
     title: '7. Complete Team Details',
     description:
-      'All registered teams with complete member profiles, sections, URLs, and submission dates.',
+      'All registered teams with merged Team Number, (Leader) marker, HTNO, Contact, CGPA, Section, GitHub & LinkedIn links.',
     icon: ShieldCheck,
     statKey: 'total_teams',
     statLabel: 'Teams',
