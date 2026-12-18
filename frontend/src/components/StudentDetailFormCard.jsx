@@ -577,7 +577,7 @@ export default function StudentDetailFormCard({
               htmlFor={`cgpa-${index}`}
               className="block text-xs font-semibold uppercase tracking-wide text-slate-600 mb-1"
             >
-              CGPA (Auto-filled)
+              CGPA
             </label>
             <input
               id={`cgpa-${index}`}

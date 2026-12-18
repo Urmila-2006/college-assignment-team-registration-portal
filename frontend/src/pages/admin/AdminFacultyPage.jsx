@@ -25,7 +25,7 @@ import {
 import { api } from '../../services/api'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
-import { TableSkeleton } from '../../components/Skeletons'
+import { FacultyDashboardSkeleton, TableSkeleton } from '../../components/Skeletons'
 import {
   EMAIL_REGEX,
   MOBILE_REGEX,
@@ -857,6 +857,9 @@ export default function AdminFacultyPage() {
       </div>
 
       {/* SECTION 1: FACULTY DASHBOARD (Matches RGMCET — CSE Reference) */}
+      {activeTab === 'dashboard' && loading && !overview && (
+        <FacultyDashboardSkeleton />
+      )}
       {activeTab === 'dashboard' && overview && (
         <div className="space-y-6">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">

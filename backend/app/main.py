@@ -11,6 +11,8 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import InterfaceError as SQLAlchemyInterfaceError
+from sqlalchemy.exc import OperationalError as SQLAlchemyOperationalError
 from sqlalchemy.orm import Session
 
 # Load environment variables from backend/.env and workspace .env at entry point
@@ -136,6 +138,28 @@ async def request_context_middleware(request: Request, call_next):
     start = time.perf_counter()
     try:
         response = await call_next(request)
+    except (SQLAlchemyInterfaceError, SQLAlchemyOperationalError) as exc:
+        elapsed_ms = (time.perf_counter() - start) * 1000
+        logger.warning(
+            "Database connectivity error [%s] %s %s after %.1fms: %s",
+            request_id,
+            request.method,
+            request.url.path,
+            elapsed_ms,
+            type(exc).__name__,
+        )
+        return JSONResponse(
+            status_code=503,
+            content={
+                "detail": "Database connection is temporarily unavailable. Please try again in a moment.",
+                "request_id": request_id,
+            },
+            headers={
+                "X-Request-ID": request_id,
+                "X-Process-Time-Ms": f"{elapsed_ms:.1f}",
+                "Retry-After": "2",
+            },
+        )
     except Exception as exc:
         elapsed_ms = (time.perf_counter() - start) * 1000
         logger.error(

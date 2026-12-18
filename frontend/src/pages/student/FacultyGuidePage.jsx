@@ -197,9 +197,6 @@ export default function FacultyGuidePage() {
                 <h2 className="text-xl sm:text-2xl font-extrabold text-emerald-900">
                   Faculty Guide Successfully Selected!
                 </h2>
-                <p className="text-xs sm:text-sm text-emerald-800 max-w-xl mx-auto">
-                  Your faculty guide assignment is saved and locked in PostgreSQL. No further changes can be made by students.
-                </p>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">

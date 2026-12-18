@@ -358,3 +358,54 @@ export function FacultyGuideSkeleton() {
     </div>
   )
 }
+
+export function FacultyDashboardSkeleton() {
+  return (
+    <div
+      aria-busy="true"
+      aria-label="Loading faculty management dashboard"
+      className="space-y-6"
+    >
+      {/* 4 Summary Stat Cards */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, idx) => (
+          <StatCardSkeleton key={idx} />
+        ))}
+      </div>
+
+      {/* Team Distribution Card */}
+      <div className="portal-card p-5 space-y-4">
+        <div className="flex items-center justify-between">
+          <SkeletonText className="h-5 w-40" />
+          <SkeletonText className="h-4 w-36" />
+        </div>
+        <div className="space-y-3">
+          {Array.from({ length: 3 }).map((_, idx) => (
+            <div key={idx} className="space-y-1.5">
+              <div className="flex justify-between">
+                <SkeletonText className="h-3.5 w-24" />
+                <SkeletonText className="h-3.5 w-16" />
+              </div>
+              <SkeletonBox className="h-2.5 w-full rounded-full" />
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Faculty-wise Allocation Table */}
+      <div className="portal-card p-5 space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="space-y-2">
+            <SkeletonText className="h-5 w-48" />
+            <SkeletonText className="h-3.5 w-72" />
+          </div>
+          <div className="flex gap-2">
+            <SkeletonBox className="h-9 w-56" />
+            <SkeletonBox className="h-9 w-24" />
+          </div>
+        </div>
+        <TableSkeleton rows={7} cols={7} />
+      </div>
+    </div>
+  )
+}

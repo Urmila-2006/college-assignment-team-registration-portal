@@ -61,7 +61,7 @@ class Settings(BaseSettings):
     DB_POOL_SIZE: int = 10
     DB_MAX_OVERFLOW: int = 15
     DB_POOL_TIMEOUT: int = 15
-    DB_POOL_RECYCLE: int = 1800
+    DB_POOL_RECYCLE: int = 120
     DB_CONNECT_TIMEOUT_SECONDS: int = 10
     DB_STATEMENT_TIMEOUT_MS: int = 15000
 

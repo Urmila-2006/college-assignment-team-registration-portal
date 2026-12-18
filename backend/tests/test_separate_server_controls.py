@@ -214,3 +214,19 @@ def test_independent_server_controls_persistence_and_enforcement(server_env):
         "/api/admin/server/team-selection/start", headers=admin_headers
     )
     assert restore_team.status_code == 200
+
+
+def test_transient_database_interface_error_returns_503(server_env, monkeypatch):
+    from sqlalchemy.exc import InterfaceError as SQLAlchemyInterfaceError
+    import app.main as app_main
+
+    client, _ = server_env
+
+    def _raise_interface_error(*_args, **_kwargs):
+        raise SQLAlchemyInterfaceError("SELECT 1", {}, Exception("connection lost"))
+
+    monkeypatch.setattr(app_main, "get_portal_availability", _raise_interface_error)
+    resp = client.get("/api/portal/status")
+    assert resp.status_code == 503
+    assert resp.headers.get("Retry-After") == "2"
+    assert "temporarily unavailable" in resp.json()["detail"]
