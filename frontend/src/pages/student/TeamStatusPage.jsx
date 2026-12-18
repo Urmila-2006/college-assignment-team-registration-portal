@@ -1,14 +1,17 @@
 import { useEffect, useState } from 'react'
-import { Crown, ExternalLink, Lock, ShieldCheck } from 'lucide-react'
+import { Link, useLocation } from 'react-router-dom'
+import { ArrowRight, Crown, ExternalLink, Lock, ShieldCheck } from 'lucide-react'
 import { api } from '../../services/api'
 import { formatCgpaDisplay } from '../../services/validation'
 import { TeamDetailsSkeleton } from '../../components/Skeletons'
 import AlertBanner from '../../components/AlertBanner'
 
 export default function TeamStatusPage() {
+  const location = useLocation()
   const [team, setTeam] = useState(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
+  const showRegistrationSuccess = Boolean(location.state?.registrationSuccess)
 
   useEffect(() => {
     api
@@ -31,7 +34,12 @@ export default function TeamStatusPage() {
   }
 
   return (
-    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6">
+    <div className="mx-auto max-w-5xl px-4 py-8 sm:px-6 space-y-5">
+      {showRegistrationSuccess && (
+        <AlertBanner type="success" title="Your team has been successfully registered!">
+          Team {team.team_number} has been saved and locked. Review your team details below and click Next to proceed to Faculty Selection.
+        </AlertBanner>
+      )}
       <div className="rounded-3xl border border-slate-200 bg-white shadow-sm overflow-hidden">
         <div className="bg-[#010D47] px-6 py-6 text-white sm:px-8 border-b border-[#00FFFF]/30">
           <div className="flex flex-wrap items-center justify-between gap-4">
@@ -221,6 +229,19 @@ export default function TeamStatusPage() {
               </div>
             </div>
           )}
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-5">
+            <p className="text-xs sm:text-sm text-slate-500">
+              Proceed to select your team&apos;s Faculty Guide.
+            </p>
+            <Link
+              to="/faculty-guide"
+              className="btn-primary py-2.5 px-6 text-sm"
+            >
+              Next
+              <ArrowRight className="h-4 w-4" />
+            </Link>
+          </div>
         </div>
       </div>
     </div>

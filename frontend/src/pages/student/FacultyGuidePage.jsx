@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, Navigate } from 'react-router-dom'
 import {
   Award,
   CheckCircle2,
@@ -12,11 +12,13 @@ import {
   Users,
 } from 'lucide-react'
 import { api } from '../../services/api'
+import { useAuth } from '../../context/AuthContext'
 import AlertBanner from '../../components/AlertBanner'
 import ConfirmDialog from '../../components/ConfirmDialog'
 import { FacultyGuideSkeleton } from '../../components/Skeletons'
 
 export default function FacultyGuidePage() {
+  const { user } = useAuth()
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(true)
   const [refreshing, setRefreshing] = useState(false)
@@ -34,12 +36,16 @@ export default function FacultyGuidePage() {
     setError('')
     try {
       const res = await api.getFacultyGuideStatus()
+      if (!res || typeof res !== 'object' || !res.team) {
+        throw new Error('Unexpected response format from faculty guide service.')
+      }
       setData(res)
-      if (res?.selection?.faculty_id) {
+      if (res.selection?.faculty_id) {
         setSelectedFacultyId(res.selection.faculty_id)
       }
     } catch (err) {
-      setError(err.message || 'Unable to load faculty guide selection status.')
+      console.error('[FacultyGuidePage] Failed to load faculty guide status:', err)
+      setError(err?.message || 'Unable to load faculty guide selection status.')
     } finally {
       setLoading(false)
       setRefreshing(false)
@@ -63,23 +69,28 @@ export default function FacultyGuidePage() {
       setConfirmOpen(false)
       await loadStatus({ silent: true })
     } catch (err) {
+      console.error('[FacultyGuidePage] Failed to submit faculty guide selection:', err)
       setConfirmOpen(false)
-      setError(err.message || 'Failed to submit faculty guide selection.')
+      setError(err?.message || 'Failed to submit faculty guide selection.')
       await loadStatus({ silent: true })
     } finally {
       setSubmitting(false)
     }
   }
 
+  if (user && !user.has_submitted_team) {
+    return <Navigate to="/rules" replace />
+  }
+
   if (loading) {
     return <FacultyGuideSkeleton />
   }
 
-  if (!data && error) {
+  if (!data || !data.team) {
     return (
       <div className="mx-auto max-w-4xl px-4 py-10 space-y-4">
         <AlertBanner type="error" title="Unable to load faculty details. Please try again.">
-          {error}
+          {error || 'Faculty guide details are currently unavailable.'}
         </AlertBanner>
         <div className="flex flex-wrap items-center gap-3">
           <button
@@ -98,9 +109,13 @@ export default function FacultyGuidePage() {
     )
   }
 
-  if (!data) return null
-
-  const { team, server_available: serverAvailable, already_selected: alreadySelected, selection, faculties } = data
+  const {
+    team,
+    server_available: serverAvailable,
+    already_selected: alreadySelected,
+    selection,
+  } = data
+  const faculties = Array.isArray(data.faculties) ? data.faculties : []
 
   return (
     <div className="mx-auto max-w-6xl px-4 py-8 sm:px-6 space-y-6">
@@ -173,7 +188,7 @@ export default function FacultyGuidePage() {
           {error && <AlertBanner type="error">{error}</AlertBanner>}
 
           {/* CASE 1: Already Selected (Locked Confirmation) */}
-          {already_selected && selection ? (
+          {alreadySelected && selection ? (
             <div className="space-y-6">
               <div className="rounded-2xl border border-emerald-200 bg-emerald-50 p-6 text-center space-y-3">
                 <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-full bg-emerald-100 text-emerald-700">
@@ -258,7 +273,7 @@ export default function FacultyGuidePage() {
 
               {faculties.length === 0 ? (
                 <AlertBanner type="warning">
-                  No faculty members are currently available.
+                  Faculty selection will be available soon.
                 </AlertBanner>
               ) : (
                 <>

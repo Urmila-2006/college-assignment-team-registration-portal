@@ -92,7 +92,7 @@ export default function TeamReviewPage() {
       clearDraft()
       await refreshSession()
       setConfirmDialogOpen(false)
-      navigate('/register/success', { replace: true })
+      navigate('/status', { replace: true, state: { registrationSuccess: true } })
     } catch (err) {
       setConfirmDialogOpen(false)
       setSubmitError(err.message || 'Submission failed. No changes were saved.')
