@@ -3,9 +3,9 @@ from math import ceil
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import case, func
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.cache import cache_delete, cache_get_json, cache_set_json
+from app.cache import cache_delete, cache_get_json, cache_get_or_set_json, cache_set_json
 from app.config import get_settings
 from app.database import get_db
 from app.dependencies import get_current_admin
@@ -130,80 +130,79 @@ def get_dashboard_stats(
     _admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
-    cached = cache_get_json(ADMIN_STATS_CACHE_KEY)
-    if isinstance(cached, dict) and "total_students" in cached:
-        return AdminDashboardStats(**cached)
+    def _load_stats() -> dict:
+        total_students = db.query(func.count(Student.id)).scalar() or 0
+        team_agg = db.query(
+            func.count(Team.id),
+            func.coalesce(func.sum(case((Team.team_size == 2, 1), else_=0)), 0),
+            func.coalesce(func.sum(case((Team.team_size == 3, 1), else_=0)), 0),
+            func.coalesce(func.sum(case((Team.team_size == 4, 1), else_=0)), 0),
+        ).one()
 
-    total_students = db.query(func.count(Student.id)).scalar() or 0
-    team_agg = db.query(
-        func.count(Team.id),
-        func.coalesce(func.sum(case((Team.team_size == 2, 1), else_=0)), 0),
-        func.coalesce(func.sum(case((Team.team_size == 3, 1), else_=0)), 0),
-        func.coalesce(func.sum(case((Team.team_size == 4, 1), else_=0)), 0),
-    ).one()
+        total_teams = int(team_agg[0] or 0)
+        two_member_teams = int(team_agg[1] or 0)
+        three_member_teams = int(team_agg[2] or 0)
+        four_member_teams = int(team_agg[3] or 0)
 
-    total_teams = int(team_agg[0] or 0)
-    two_member_teams = int(team_agg[1] or 0)
-    three_member_teams = int(team_agg[2] or 0)
-    four_member_teams = int(team_agg[3] or 0)
-
-    total_registered_students = (
-        db.query(func.count(func.distinct(TeamMember.student_id))).scalar() or 0
-    )
-    students_not_registered = max(0, total_students - total_registered_students)
-
-    email_agg = db.query(
-        func.coalesce(func.sum(case((EmailLog.status == "SENT", 1), else_=0)), 0),
-        func.coalesce(func.sum(case((EmailLog.status == "FAILED", 1), else_=0)), 0),
-        func.coalesce(func.sum(case((EmailLog.status == "PENDING", 1), else_=0)), 0),
-    ).one()
-
-    fac_agg = db.query(
-        func.count(Faculty.id),
-        func.coalesce(func.sum(case((Faculty.status == "Active", 1), else_=0)), 0),
-    ).one()
-    total_faculty = int(fac_agg[0] or 0)
-    active_faculty = int(fac_agg[1] or 0)
-
-    alloc_agg = (
-        db.query(
-            func.count(FacultyTeamAllocation.id),
-            func.coalesce(func.sum(Team.team_size), 0),
+        total_registered_students = (
+            db.query(func.count(func.distinct(TeamMember.student_id))).scalar() or 0
         )
-        .join(Team, Team.id == FacultyTeamAllocation.team_id)
-        .one()
-    )
-    total_allocated_teams = int(alloc_agg[0] or 0)
-    unallocated_teams = max(0, total_teams - total_allocated_teams)
-    total_students_under_faculty = int(alloc_agg[1] or 0)
+        students_not_registered = max(0, total_students - total_registered_students)
 
-    availability = get_portal_availability(db)
-    stats = AdminDashboardStats(
-        total_students=total_students,
-        total_teams=total_teams,
-        two_member_teams=two_member_teams,
-        three_member_teams=three_member_teams,
-        four_member_teams=four_member_teams,
-        students_not_registered=students_not_registered,
-        total_registered_students=total_registered_students,
-        portal_status=availability.portal_status,
-        team_selection_status=availability.team_selection_status,
-        faculty_selection_status=availability.faculty_selection_status,
-        email_sent_count=int(email_agg[0] or 0),
-        email_failed_count=int(email_agg[1] or 0),
-        email_pending_count=int(email_agg[2] or 0),
-        total_faculty=total_faculty,
-        active_faculty=active_faculty,
-        total_allocated_teams=total_allocated_teams,
-        unallocated_teams=unallocated_teams,
-        total_students_under_faculty=total_students_under_faculty,
-    )
-    cache_set_json(
+        email_agg = db.query(
+            func.coalesce(func.sum(case((EmailLog.status == "SENT", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((EmailLog.status == "FAILED", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((EmailLog.status == "PENDING", 1), else_=0)), 0),
+        ).one()
+
+        fac_agg = db.query(
+            func.count(Faculty.id),
+            func.coalesce(func.sum(case((Faculty.status == "Active", 1), else_=0)), 0),
+        ).one()
+        total_faculty = int(fac_agg[0] or 0)
+        active_faculty = int(fac_agg[1] or 0)
+
+        alloc_agg = (
+            db.query(
+                func.count(FacultyTeamAllocation.id),
+                func.coalesce(func.sum(Team.team_size), 0),
+            )
+            .join(Team, Team.id == FacultyTeamAllocation.team_id)
+            .one()
+        )
+        total_allocated_teams = int(alloc_agg[0] or 0)
+        unallocated_teams = max(0, total_teams - total_allocated_teams)
+        total_students_under_faculty = int(alloc_agg[1] or 0)
+
+        availability = get_portal_availability(db)
+        return AdminDashboardStats(
+            total_students=total_students,
+            total_teams=total_teams,
+            two_member_teams=two_member_teams,
+            three_member_teams=three_member_teams,
+            four_member_teams=four_member_teams,
+            students_not_registered=students_not_registered,
+            total_registered_students=total_registered_students,
+            portal_status=availability.portal_status,
+            team_selection_status=availability.team_selection_status,
+            faculty_selection_status=availability.faculty_selection_status,
+            email_sent_count=int(email_agg[0] or 0),
+            email_failed_count=int(email_agg[1] or 0),
+            email_pending_count=int(email_agg[2] or 0),
+            total_faculty=total_faculty,
+            active_faculty=active_faculty,
+            total_allocated_teams=total_allocated_teams,
+            unallocated_teams=unallocated_teams,
+            total_students_under_faculty=total_students_under_faculty,
+        ).model_dump()
+
+    payload = cache_get_or_set_json(
         ADMIN_STATS_CACHE_KEY,
-        stats.model_dump(),
         settings.CACHE_ADMIN_STATS_TTL_SECONDS,
+        _load_stats,
+        validator=lambda d: isinstance(d, dict) and "total_students" in d,
     )
-    return stats
+    return AdminDashboardStats(**payload)
 
 
 @router.get(
@@ -517,9 +516,9 @@ def list_teams(
     db: Session = Depends(get_db),
 ):
     query = db.query(Team).options(
-        joinedload(Team.members).joinedload(TeamMember.student),
+        selectinload(Team.members).joinedload(TeamMember.student),
         joinedload(Team.terms_acceptance),
-        joinedload(Team.email_logs),
+        selectinload(Team.email_logs),
         joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
     )
 

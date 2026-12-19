@@ -5,9 +5,9 @@ from math import ceil
 from fastapi import HTTPException, status
 from sqlalchemy import case, delete, func, or_, select
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session, joinedload, selectinload
 
-from app.cache import cache_delete
+from app.cache import cache_delete, cache_get_or_set_json
 from app.models import (
     Admin,
     AllocationHistory,
@@ -47,7 +47,7 @@ from app.services.validation import format_cgpa_display
 
 
 def _invalidate_faculty_caches() -> None:
-    cache_delete("admin:stats:v1", "faculty:dashboard:v1")
+    cache_delete("admin:stats:v1", "faculty:dashboard:v1", "faculty:guide_roster:v1")
 
 
 def _compute_faculty_counts_map(
@@ -135,7 +135,7 @@ def list_faculties(
     page: int | None = None,
     page_size: int = 25,
 ) -> dict | list[FacultySummaryItem]:
-    query = db.query(Faculty).options(joinedload(Faculty.subject_allocations))
+    query = db.query(Faculty).options(selectinload(Faculty.subject_allocations))
 
     if search and search.strip():
         term = f"%{search.strip()}%"
@@ -921,7 +921,7 @@ def list_team_allocations_overview(
     query = (
         db.query(Team)
         .options(
-            joinedload(Team.members),
+            selectinload(Team.members),
             joinedload(Team.faculty_allocation).joinedload(FacultyTeamAllocation.faculty),
         )
     )
@@ -1033,56 +1033,65 @@ def list_allocation_history(
 
 
 def get_faculty_dashboard_overview(db: Session) -> FacultyDashboardOverview:
-    all_faculties = (
-        db.query(Faculty)
-        .options(joinedload(Faculty.subject_allocations))
-        .order_by(Faculty.original_serial_number.asc())
-        .all()
+    def _load_overview() -> dict:
+        all_faculties = (
+            db.query(Faculty)
+            .options(selectinload(Faculty.subject_allocations))
+            .order_by(Faculty.original_serial_number.asc())
+            .all()
+        )
+        counts_map = _compute_faculty_counts_map(db, [f.id for f in all_faculties])
+        summaries = [
+            _serialize_faculty_summary(f, counts_map.get(f.id, (0, 0, 0)))
+            for f in all_faculties
+        ]
+
+        total_faculty = len(summaries)
+        active_faculty = sum(1 for f in summaries if f.status == "Active")
+        inactive_faculty = total_faculty - active_faculty
+        assigned_faculty = sum(1 for f in summaries if f.total_teams > 0)
+
+        total_teams = db.query(func.count(Team.id)).scalar() or 0
+        total_allocated = sum(f.total_teams for f in summaries)
+        unallocated = max(0, int(total_teams) - int(total_allocated))
+
+        total_2p = sum(f.two_p_teams for f in summaries)
+        total_3p = sum(f.three_p_teams for f in summaries)
+        total_4p = sum(f.four_p_teams for f in summaries)
+        total_students_under_faculty = sum(f.total_students for f in summaries)
+
+        without_teams = [f for f in summaries if f.total_teams == 0]
+        workload_sorted = sorted(
+            summaries, key=lambda x: (-x.total_teams, -x.total_students, x.original_serial_number)
+        )
+        missing_serials = detect_missing_serial_numbers(
+            [f.original_serial_number for f in all_faculties]
+        )
+
+        return FacultyDashboardOverview(
+            total_faculty=total_faculty,
+            active_faculty=active_faculty,
+            inactive_faculty=inactive_faculty,
+            assigned_faculty=assigned_faculty,
+            total_registered_teams=int(total_teams),
+            total_allocated_teams=total_allocated,
+            unallocated_teams=unallocated,
+            total_two_p_teams=total_2p,
+            total_three_p_teams=total_3p,
+            total_four_p_teams=total_4p,
+            total_students_under_faculty=total_students_under_faculty,
+            faculty_without_teams=without_teams,
+            faculty_workload=workload_sorted,
+            missing_serial_numbers=missing_serials,
+        ).model_dump()
+
+    payload = cache_get_or_set_json(
+        "faculty:dashboard:v1",
+        15,
+        _load_overview,
+        validator=lambda d: isinstance(d, dict) and "total_faculty" in d,
     )
-    counts_map = _compute_faculty_counts_map(db, [f.id for f in all_faculties])
-    summaries = [
-        _serialize_faculty_summary(f, counts_map.get(f.id, (0, 0, 0)))
-        for f in all_faculties
-    ]
-
-    total_faculty = len(summaries)
-    active_faculty = sum(1 for f in summaries if f.status == "Active")
-    inactive_faculty = total_faculty - active_faculty
-    assigned_faculty = sum(1 for f in summaries if f.total_teams > 0)
-
-    total_teams = db.query(func.count(Team.id)).scalar() or 0
-    total_allocated = sum(f.total_teams for f in summaries)
-    unallocated = max(0, int(total_teams) - int(total_allocated))
-
-    total_2p = sum(f.two_p_teams for f in summaries)
-    total_3p = sum(f.three_p_teams for f in summaries)
-    total_4p = sum(f.four_p_teams for f in summaries)
-    total_students_under_faculty = sum(f.total_students for f in summaries)
-
-    without_teams = [f for f in summaries if f.total_teams == 0]
-    workload_sorted = sorted(
-        summaries, key=lambda x: (-x.total_teams, -x.total_students, x.original_serial_number)
-    )
-    missing_serials = detect_missing_serial_numbers(
-        [f.original_serial_number for f in all_faculties]
-    )
-
-    return FacultyDashboardOverview(
-        total_faculty=total_faculty,
-        active_faculty=active_faculty,
-        inactive_faculty=inactive_faculty,
-        assigned_faculty=assigned_faculty,
-        total_registered_teams=int(total_teams),
-        total_allocated_teams=total_allocated,
-        unallocated_teams=unallocated,
-        total_two_p_teams=total_2p,
-        total_three_p_teams=total_3p,
-        total_four_p_teams=total_4p,
-        total_students_under_faculty=total_students_under_faculty,
-        faculty_without_teams=without_teams,
-        faculty_workload=workload_sorted,
-        missing_serial_numbers=missing_serials,
-    )
+    return FacultyDashboardOverview(**payload)
 
 
 def _build_selection_info(team: Team, alloc: FacultyTeamAllocation, fac: Faculty) -> FacultyGuideSelectionInfo:
@@ -1144,11 +1153,25 @@ def get_student_faculty_guide_status(
             faculties=[],
         )
 
-    active_faculties = (
-        db.query(Faculty)
-        .filter(Faculty.status == "Active", Faculty.max_teams > 0)
-        .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
-        .all()
+    active_faculties = cache_get_or_set_json(
+        "faculty:guide_roster:v1",
+        30,
+        lambda: [
+            {
+                "id": f.id,
+                "faculty_code": f.faculty_code,
+                "original_serial_number": f.original_serial_number,
+                "name": f.name,
+                "department": f.department,
+                "designation": f.designation,
+                "max_teams": int(f.max_teams if f.max_teams is not None else 4),
+            }
+            for f in db.query(Faculty)
+            .filter(Faculty.status == "Active", Faculty.max_teams > 0)
+            .order_by(Faculty.original_serial_number.asc(), Faculty.id.asc())
+            .all()
+        ],
+        validator=lambda rows: isinstance(rows, list),
     )
     alloc_counts_rows = (
         db.query(FacultyTeamAllocation.faculty_id, func.count(FacultyTeamAllocation.id))
@@ -1159,17 +1182,17 @@ def get_student_faculty_guide_status(
 
     options: list[FacultyGuideOptionItem] = []
     for fac in active_faculties:
-        allocated = alloc_map.get(fac.id, 0)
-        max_t = int(fac.max_teams if fac.max_teams is not None else 4)
+        allocated = alloc_map.get(fac["id"], 0)
+        max_t = int(fac["max_teams"])
         remaining = max(0, max_t - allocated)
         options.append(
             FacultyGuideOptionItem(
-                id=fac.id,
-                faculty_code=fac.faculty_code,
-                original_serial_number=fac.original_serial_number,
-                name=fac.name,
-                department=fac.department,
-                designation=fac.designation,
+                id=fac["id"],
+                faculty_code=fac["faculty_code"],
+                original_serial_number=fac["original_serial_number"],
+                name=fac["name"],
+                department=fac["department"],
+                designation=fac["designation"],
                 max_teams=max_t,
                 allocated_teams=allocated,
                 remaining_slots=remaining,

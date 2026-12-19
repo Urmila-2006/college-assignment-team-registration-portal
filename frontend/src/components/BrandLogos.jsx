@@ -10,12 +10,20 @@ export default function BrandLogos({ size = 'md' }) {
       <img
         src="/images/college-logo.jpg"
         alt="College Logo"
+        width={48}
+        height={48}
+        decoding="async"
+        fetchPriority="high"
         className={`${collegeHeight} w-auto object-contain`}
       />
       <span className="h-9 w-px bg-slate-200" aria-hidden="true" />
       <img
         src="/images/dept-logo.png"
         alt="Department of CSE Logo"
+        width={44}
+        height={44}
+        decoding="async"
+        fetchPriority="high"
         className={`${deptHeight} w-auto object-contain`}
       />
     </div>

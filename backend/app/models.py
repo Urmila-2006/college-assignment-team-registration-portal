@@ -54,6 +54,8 @@ class Student(Base):
             postgresql_where=text("mobile_number IS NOT NULL AND mobile_number <> ''"),
             sqlite_where=text("mobile_number IS NOT NULL AND mobile_number <> ''"),
         ),
+        Index("ix_students_section_reg", "section", "registration_number"),
+        Index("ix_students_name_lower", text("lower(name)")),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -281,6 +283,7 @@ class EmailLog(Base):
             name="ck_email_logs_status",
         ),
         Index("ix_email_logs_status_updated_at", "status", "updated_at"),
+        Index("ix_email_logs_team_status", "team_id", "status"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
@@ -457,6 +460,7 @@ class Faculty(Base):
             postgresql_where=text("mobile IS NOT NULL AND mobile <> ''"),
             sqlite_where=text("mobile IS NOT NULL AND mobile <> ''"),
         ),
+        Index("ix_faculties_status_serial", "status", "original_serial_number"),
     )
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)

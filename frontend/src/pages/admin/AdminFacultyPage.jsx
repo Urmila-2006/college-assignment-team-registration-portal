@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
   AlertTriangle,
@@ -587,6 +587,37 @@ export default function AdminFacultyPage() {
     ) {
       return
     }
+    const prevFaculties = faculties
+    const prevOverview = overview
+    const optimisticItem = {
+      ...f,
+      two_p_teams: next.two_p_teams,
+      three_p_teams: next.three_p_teams,
+      four_p_teams: next.four_p_teams,
+      max_teams: next.max_teams,
+      remaining_slots: next.remaining_slots,
+      total_teams: next.total_teams,
+      total_students: next.total_students,
+    }
+
+    // Optimistic UI update across both faculty table and overview workload immediately
+    setFaculties((prev) => prev.map((item) => (item.id === f.id ? optimisticItem : item)))
+    setOverview((prev) => {
+      if (!prev || !Array.isArray(prev.faculty_workload)) return prev
+      const nextWorkload = prev.faculty_workload.map((item) =>
+        item.id === f.id ? optimisticItem : item
+      )
+      return {
+        ...prev,
+        faculty_workload: nextWorkload,
+        assigned_faculty: nextWorkload.filter((x) => x.total_teams > 0).length,
+        total_two_p_teams: nextWorkload.reduce((s, x) => s + (x.two_p_teams || 0), 0),
+        total_three_p_teams: nextWorkload.reduce((s, x) => s + (x.three_p_teams || 0), 0),
+        total_four_p_teams: nextWorkload.reduce((s, x) => s + (x.four_p_teams || 0), 0),
+        total_allocated_teams: nextWorkload.reduce((s, x) => s + (x.total_teams || 0), 0),
+        total_students_under_faculty: nextWorkload.reduce((s, x) => s + (x.total_students || 0), 0),
+      }
+    })
     setSavingCountId(f.id)
     setError('')
     try {
@@ -597,17 +628,25 @@ export default function AdminFacultyPage() {
         max_teams: next.max_teams,
       })
       setFaculties((prev) => prev.map((item) => (item.id === f.id ? updated : item)))
+      setOverview((prev) => {
+        if (!prev || !Array.isArray(prev.faculty_workload)) return prev
+        const syncedWorkload = prev.faculty_workload.map((item) =>
+          item.id === f.id ? updated : item
+        )
+        return { ...prev, faculty_workload: syncedWorkload }
+      })
       setCountDrafts((prev) => {
         const copy = { ...prev }
         delete copy[f.id]
         return copy
       })
-      const ovData = await api.getFacultyOverview()
-      setOverview(ovData)
       setNotice(
         `Saved team counts for ${f.name}: ${updated.two_p_teams} (2P), ${updated.three_p_teams} (3P), ${updated.four_p_teams} (4P) — ${updated.total_teams} teams, ${updated.total_students} students.`
       )
     } catch (err) {
+      // Roll back optimistic state on backend failure
+      setFaculties(prevFaculties)
+      setOverview(prevOverview)
       setError(err.message || `Failed to save team counts for ${f.name}.`)
     } finally {
       setSavingCountId(null)
@@ -642,32 +681,38 @@ export default function AdminFacultyPage() {
       ? 'bg-red-100 text-red-800 border-red-200'
       : 'bg-amber-100 text-amber-800 border-amber-200'
 
-  const dashFilteredFaculties = [...(overview?.faculty_workload || [])]
-    .sort((a, b) => a.original_serial_number - b.original_serial_number)
-    .filter((f) => {
-      if (dashFacultyFilter === 'assigned' && f.total_teams === 0) return false
-      if (dashFacultyFilter === 'pending' && f.total_teams > 0) return false
-      if (dashFacultySearch.trim()) {
-        const q = dashFacultySearch.trim().toLowerCase()
-        if (
-          !f.name.toLowerCase().includes(q) &&
-          !(f.faculty_code || '').toLowerCase().includes(q)
-        ) {
-          return false
+  const dashFilteredFaculties = useMemo(() => {
+    const q = dashFacultySearch.trim().toLowerCase()
+    return [...(overview?.faculty_workload || [])]
+      .sort((a, b) => a.original_serial_number - b.original_serial_number)
+      .filter((f) => {
+        if (dashFacultyFilter === 'assigned' && f.total_teams === 0) return false
+        if (dashFacultyFilter === 'pending' && f.total_teams > 0) return false
+        if (q) {
+          if (
+            !f.name.toLowerCase().includes(q) &&
+            !(f.faculty_code || '').toLowerCase().includes(q)
+          ) {
+            return false
+          }
         }
-      }
-      return true
-    })
+        return true
+      })
+  }, [overview?.faculty_workload, dashFacultyFilter, dashFacultySearch])
 
-  const grandTotals = dashFilteredFaculties.reduce(
-    (acc, f) => ({
-      twoP: acc.twoP + (f.two_p_teams || 0),
-      threeP: acc.threeP + (f.three_p_teams || 0),
-      fourP: acc.fourP + (f.four_p_teams || 0),
-      teams: acc.teams + (f.total_teams || 0),
-      students: acc.students + (f.total_students || 0),
-    }),
-    { twoP: 0, threeP: 0, fourP: 0, teams: 0, students: 0 }
+  const grandTotals = useMemo(
+    () =>
+      dashFilteredFaculties.reduce(
+        (acc, f) => ({
+          twoP: acc.twoP + (f.two_p_teams || 0),
+          threeP: acc.threeP + (f.three_p_teams || 0),
+          fourP: acc.fourP + (f.four_p_teams || 0),
+          teams: acc.teams + (f.total_teams || 0),
+          students: acc.students + (f.total_students || 0),
+        }),
+        { twoP: 0, threeP: 0, fourP: 0, teams: 0, students: 0 }
+      ),
+    [dashFilteredFaculties]
   )
 
   const totalDistTeams = Math.max(

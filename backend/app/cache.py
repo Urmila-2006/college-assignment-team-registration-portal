@@ -5,16 +5,21 @@ import json
 import logging
 import threading
 import time
-from typing import Any
+from typing import Any, Callable, TypeVar
 
 from app.config import get_settings
 
 logger = logging.getLogger(__name__)
 settings = get_settings()
 
+T = TypeVar("T")
+
 _MAX_MEMORY_ENTRIES = 2048
 _cache_lock = threading.Lock()
 _memory_cache: OrderedDict[str, tuple[float, str]] = OrderedDict()
+_inflight_locks_guard = threading.Lock()
+_inflight_locks: dict[str, threading.Lock] = {}
+_cache_stats = {"hits": 0, "misses": 0}
 _redis_client = None
 _redis_init_attempted = False
 
@@ -59,6 +64,7 @@ def cache_get_json(key: str) -> Any | None:
         try:
             raw = client.get(key)
             if raw is not None:
+                _cache_stats["hits"] += 1
                 return json.loads(raw)
         except Exception as exc:
             logger.debug("Redis cache_get failed for %s (%s)", key, type(exc).__name__)
@@ -67,16 +73,20 @@ def cache_get_json(key: str) -> Any | None:
     with _cache_lock:
         entry = _memory_cache.get(key)
         if entry is None:
+            _cache_stats["misses"] += 1
             return None
         expires_at, raw = entry
         if expires_at <= now:
             _memory_cache.pop(key, None)
+            _cache_stats["misses"] += 1
             return None
         _memory_cache.move_to_end(key)
         try:
+            _cache_stats["hits"] += 1
             return json.loads(raw)
         except Exception:
             _memory_cache.pop(key, None)
+            _cache_stats["misses"] += 1
             return None
 
 
@@ -116,6 +126,54 @@ def cache_delete(*keys: str) -> None:
     with _cache_lock:
         for key in keys:
             _memory_cache.pop(key, None)
+
+
+def _get_key_lock(key: str) -> threading.Lock:
+    with _inflight_locks_guard:
+        lock = _inflight_locks.get(key)
+        if lock is None:
+            if len(_inflight_locks) > 4096:
+                _inflight_locks.clear()
+            lock = threading.Lock()
+            _inflight_locks[key] = lock
+        return lock
+
+
+def cache_get_or_set_json(
+    key: str,
+    ttl_seconds: int,
+    loader: Callable[[], Any],
+    *,
+    validator: Callable[[Any], bool] | None = None,
+) -> Any:
+    """Cache-aside helper with per-key single-flight lock to prevent cache stampedes."""
+    cached = cache_get_json(key)
+    if cached is not None and (validator is None or validator(cached)):
+        return cached
+
+    if not settings.CACHE_ENABLED or ttl_seconds <= 0:
+        return loader()
+
+    key_lock = _get_key_lock(key)
+    with key_lock:
+        cached = cache_get_json(key)
+        if cached is not None and (validator is None or validator(cached)):
+            return cached
+        value = loader()
+        cache_set_json(key, value, ttl_seconds)
+        return value
+
+
+def get_cache_metrics() -> dict[str, Any]:
+    with _cache_lock:
+        entries = len(_memory_cache)
+    return {
+        "enabled": settings.CACHE_ENABLED,
+        "backend": "redis+memory" if get_redis_client() is not None else "memory",
+        "entries": entries,
+        "hits": _cache_stats["hits"],
+        "misses": _cache_stats["misses"],
+    }
 
 
 def cache_clear() -> None:
