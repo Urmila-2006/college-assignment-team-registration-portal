@@ -16,17 +16,28 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "email_logs",
-        sa.Column("provider_message_id", sa.String(length=120), nullable=True),
-    )
-    op.create_index(
-        "ix_email_logs_provider_message_id",
-        "email_logs",
-        ["provider_message_id"],
-        unique=False,
-    )
-    op.drop_constraint("ck_email_logs_status", "email_logs", type_="check")
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    existing_cols = {c["name"] for c in inspector.get_columns("email_logs")}
+    existing_indexes = {ix["name"] for ix in inspector.get_indexes("email_logs")}
+    existing_checks = {
+        c["name"] for c in inspector.get_check_constraints("email_logs")
+    }
+
+    if "provider_message_id" not in existing_cols:
+        op.add_column(
+            "email_logs",
+            sa.Column("provider_message_id", sa.String(length=120), nullable=True),
+        )
+    if "ix_email_logs_provider_message_id" not in existing_indexes:
+        op.create_index(
+            "ix_email_logs_provider_message_id",
+            "email_logs",
+            ["provider_message_id"],
+            unique=False,
+        )
+    if "ck_email_logs_status" in existing_checks:
+        op.drop_constraint("ck_email_logs_status", "email_logs", type_="check")
     op.create_check_constraint(
         "ck_email_logs_status",
         "email_logs",

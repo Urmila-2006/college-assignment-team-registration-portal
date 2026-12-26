@@ -16,28 +16,38 @@ depends_on = None
 
 
 def upgrade() -> None:
-    op.add_column(
-        "email_logs",
-        sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=True),
-    )
-    op.add_column(
-        "email_logs",
-        sa.Column("last_webhook_event_id", sa.String(length=120), nullable=True),
-    )
-    op.add_column(
-        "email_logs",
-        sa.Column("last_webhook_event_type", sa.String(length=50), nullable=True),
-    )
-    op.add_column(
-        "email_logs",
-        sa.Column("last_webhook_at", sa.DateTime(timezone=True), nullable=True),
-    )
-    op.create_index(
-        "ix_email_logs_last_webhook_event_id",
-        "email_logs",
-        ["last_webhook_event_id"],
-        unique=False,
-    )
+    bind = op.get_bind()
+    inspector = sa.inspect(bind)
+    existing_cols = {c["name"] for c in inspector.get_columns("email_logs")}
+    existing_indexes = {ix["name"] for ix in inspector.get_indexes("email_logs")}
+
+    if "delivered_at" not in existing_cols:
+        op.add_column(
+            "email_logs",
+            sa.Column("delivered_at", sa.DateTime(timezone=True), nullable=True),
+        )
+    if "last_webhook_event_id" not in existing_cols:
+        op.add_column(
+            "email_logs",
+            sa.Column("last_webhook_event_id", sa.String(length=120), nullable=True),
+        )
+    if "last_webhook_event_type" not in existing_cols:
+        op.add_column(
+            "email_logs",
+            sa.Column("last_webhook_event_type", sa.String(length=50), nullable=True),
+        )
+    if "last_webhook_at" not in existing_cols:
+        op.add_column(
+            "email_logs",
+            sa.Column("last_webhook_at", sa.DateTime(timezone=True), nullable=True),
+        )
+    if "ix_email_logs_last_webhook_event_id" not in existing_indexes:
+        op.create_index(
+            "ix_email_logs_last_webhook_event_id",
+            "email_logs",
+            ["last_webhook_event_id"],
+            unique=False,
+        )
 
 
 def downgrade() -> None:
