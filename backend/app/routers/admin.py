@@ -1,8 +1,9 @@
+import logging
 from math import ceil
 
 from fastapi import APIRouter, Body, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import case, func
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.orm import Session, joinedload, selectinload
 
 from app.cache import cache_delete, cache_get_json, cache_get_or_set_json, cache_set_json
@@ -17,11 +18,15 @@ from app.schemas import (
     AdminStudentCreateRequest,
     AdminStudentListItem,
     BulkEmailRetryResponse,
+    ClearAllTeamsResponse,
+    EmailConfigStatusResponse,
+    EmailConfigUpdateRequest,
     EmailLogItem,
+    ResendTestRequest,
+    ResendTestResponse,
+    ResendVerifyResponse,
     ServerActionResponse,
     ServerStatusResponse,
-    SmtpTestRequest,
-    SmtpTestResponse,
     StudentDataManagementOverview,
     StudentUploadResponse,
     TeamClearResponse,
@@ -30,10 +35,14 @@ from app.schemas import (
 )
 from app.security import hash_secret
 from app.services.email_service import (
-    async_test_smtp_connection,
+    get_email_config_status,
+    resend_single_email_log,
     retry_all_failed_emails,
+    save_email_config,
     send_all_registered_team_emails,
+    send_resend_test_email,
     send_team_confirmation_emails,
+    verify_resend_configuration,
 )
 from app.services.excel_service import (
     REPORT_BUILDERS,
@@ -57,6 +66,7 @@ from app.services.student_import_service import (
     record_student_import_log,
 )
 from app.services.team_service import (
+    clear_all_team_registrations,
     clear_team_registration,
     find_contact_conflicts,
     serialize_team,
@@ -555,6 +565,19 @@ def list_teams(
     }
 
 
+@router.post(
+    "/teams/clear-all",
+    response_model=ClearAllTeamsResponse,
+    dependencies=[Depends(rate_limit("admin_clear_team", 10, 60))],
+)
+def clear_all_teams_endpoint(
+    reason: str | None = Query(default=None),
+    admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    return clear_all_team_registrations(db, admin, reason=reason)
+
+
 @router.get("/teams/{team_id}", response_model=TeamResponse)
 def get_team_details(
     team_id: int,
@@ -593,33 +616,152 @@ def clear_team_endpoint(
     return clear_team_registration(db, team_id, admin, reason=reason)
 
 
+@router.get("/emails/config", response_model=EmailConfigStatusResponse)
+def get_admin_email_config(
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        return EmailConfigStatusResponse(**get_email_config_status(db))
+    except SQLAlchemyError as exc:
+        logging.getLogger(__name__).exception("Database error in GET /api/admin/emails/config")
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to load email configuration due to a database error.",
+        ) from exc
+
+
+@router.post(
+    "/emails/config",
+    response_model=EmailConfigStatusResponse,
+    dependencies=[Depends(rate_limit("admin_email_config", 15, 60))],
+)
+def update_admin_email_config(
+    payload: EmailConfigUpdateRequest,
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        return EmailConfigStatusResponse(**save_email_config(db, payload))
+    except SQLAlchemyError as exc:
+        logging.getLogger(__name__).exception("Database error in POST /api/admin/emails/config")
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to save email configuration due to a database error.",
+        ) from exc
+
+
 @router.get("/emails", response_model=AdminEmailOverviewResponse)
 def list_email_logs(
     delivery_status: str | None = Query(default=None, alias="status"),
     team_id: int | None = Query(default=None),
+    search: str | None = Query(default=None),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=25, ge=1, le=200),
     _admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
-    query = db.query(EmailLog).options(joinedload(EmailLog.team))
-    if delivery_status and delivery_status.strip():
-        query = query.filter(EmailLog.status == delivery_status.strip().upper())
-    if team_id is not None:
-        query = query.filter(EmailLog.team_id == team_id)
+    try:
+        query = db.query(EmailLog).options(joinedload(EmailLog.team))
+        if delivery_status and delivery_status.strip():
+            query = query.filter(EmailLog.status == delivery_status.strip().upper())
+        if team_id is not None:
+            query = query.filter(EmailLog.team_id == team_id)
+        if search and search.strip():
+            term = f"%{search.strip()}%"
+            query = query.filter(
+                (EmailLog.recipient_email.ilike(term))
+                | (EmailLog.recipient_name.ilike(term))
+                | (EmailLog.subject.ilike(term))
+                | (EmailLog.status.ilike(term))
+            )
 
-    logs = query.order_by(EmailLog.updated_at.desc(), EmailLog.id.desc()).all()
+        total = query.count()
+        total_pages = max(1, ceil(total / page_size))
+        offset = (page - 1) * page_size
+        logs = (
+            query.order_by(EmailLog.updated_at.desc(), EmailLog.id.desc())
+            .offset(offset)
+            .limit(page_size)
+            .all()
+        )
 
-    agg = db.query(
-        func.count(EmailLog.id),
-        func.coalesce(func.sum(case((EmailLog.status == "SENT", 1), else_=0)), 0),
-        func.coalesce(func.sum(case((EmailLog.status == "FAILED", 1), else_=0)), 0),
-        func.coalesce(func.sum(case((EmailLog.status == "PENDING", 1), else_=0)), 0),
-    ).one()
+        agg = db.query(
+            func.count(EmailLog.id),
+            func.coalesce(
+                func.sum(
+                    case(
+                        (EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")), 1),
+                        else_=0,
+                    )
+                ),
+                0,
+            ),
+            func.coalesce(func.sum(case((EmailLog.status == "ACCEPTED", 1), else_=0)), 0),
+            func.coalesce(func.sum(case((EmailLog.status == "DELIVERED", 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(
+                    case((EmailLog.last_webhook_event_type == "email.bounced", 1), else_=0)
+                ),
+                0,
+            ),
+            func.coalesce(func.sum(case((EmailLog.status == "FAILED", 1), else_=0)), 0),
+            func.coalesce(
+                func.sum(case((EmailLog.status.in_(("PENDING", "SENDING")), 1), else_=0)), 0
+            ),
+            func.max(
+                case(
+                    (EmailLog.status.in_(("SENT", "ACCEPTED", "DELIVERED")), EmailLog.sent_at),
+                    else_=None,
+                )
+            ),
+        ).one()
+
+        cfg = get_email_config_status(db)
+        eligible_students_count = (
+            db.query(func.count(func.distinct(TeamMember.student_id)))
+            .join(Student, Student.id == TeamMember.student_id)
+            .filter(func.coalesce(Student.email, TeamMember.email).isnot(None))
+            .filter(func.coalesce(Student.email, TeamMember.email) != "")
+            .scalar()
+            or 0
+        )
+    except SQLAlchemyError as exc:
+        logging.getLogger(__name__).exception(
+            "Database error in GET /api/admin/emails (page=%s, page_size=%s)",
+            page,
+            page_size,
+        )
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to load email delivery logs due to a database schema or query error.",
+        ) from exc
 
     return AdminEmailOverviewResponse(
         total_emails=int(agg[0] or 0),
+        eligible_students_count=int(eligible_students_count),
         sent_count=int(agg[1] or 0),
-        failed_count=int(agg[2] or 0),
-        pending_count=int(agg[3] or 0),
+        accepted_count=int(agg[2] or 0),
+        delivered_count=int(agg[3] or 0),
+        bounced_count=int(agg[4] or 0),
+        failed_count=int(agg[5] or 0),
+        pending_count=int(agg[6] or 0),
+        total=total,
+        page=page,
+        page_size=page_size,
+        total_pages=total_pages,
+        resend_status=cfg["resend_status"],
+        has_resend_api_key=cfg["has_resend_api_key"],
+        has_webhook_secret=cfg["has_webhook_secret"],
+        sender_email=cfg["sender_email"],
+        sender_domain=cfg.get("sender_domain"),
+        reply_to_email=cfg["reply_to_email"],
+        domain_verification_warning=cfg.get("domain_verification_warning"),
+        primary_provider="RESEND",
+        last_successful_at=agg[7],
         logs=[
             EmailLogItem(
                 id=l.id,
@@ -629,14 +771,165 @@ def list_email_logs(
                 recipient_name=l.recipient_name,
                 recipient_email=l.recipient_email,
                 subject=l.subject,
+                primary_provider=getattr(l, "primary_provider", "RESEND") or "RESEND",
+                fallback_provider=getattr(l, "fallback_provider", None),
+                provider_used=getattr(l, "provider_used", None),
+                provider_message_id=getattr(l, "provider_message_id", None),
                 status=l.status,
                 attempts=l.attempts,
                 error_message=l.error_message,
                 sent_at=l.sent_at,
+                delivered_at=getattr(l, "delivered_at", None),
+                last_webhook_event_type=getattr(l, "last_webhook_event_type", None),
+                last_webhook_at=getattr(l, "last_webhook_at", None),
+                created_at=l.created_at,
                 updated_at=l.updated_at,
             )
             for l in logs
         ],
+    )
+
+
+@router.get("/emails/webhooks", response_model=list[EmailLogItem])
+def list_recent_webhook_events(
+    limit: int = Query(default=50, ge=1, le=200),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        logs = (
+            db.query(EmailLog)
+            .options(joinedload(EmailLog.team))
+            .filter(EmailLog.last_webhook_event_type.isnot(None))
+            .order_by(EmailLog.last_webhook_at.desc(), EmailLog.updated_at.desc())
+            .limit(limit)
+            .all()
+        )
+    except SQLAlchemyError as exc:
+        logging.getLogger(__name__).exception("Database error in GET /api/admin/emails/webhooks")
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to load Resend webhook events due to a database error.",
+        ) from exc
+    return [
+        EmailLogItem(
+            id=l.id,
+            team_id=l.team_id,
+            team_number=l.team.team_number if l.team else None,
+            team_member_id=l.team_member_id,
+            recipient_name=l.recipient_name,
+            recipient_email=l.recipient_email,
+            subject=l.subject,
+            primary_provider=getattr(l, "primary_provider", "RESEND") or "RESEND",
+            fallback_provider=getattr(l, "fallback_provider", None),
+            provider_used=getattr(l, "provider_used", None),
+            provider_message_id=getattr(l, "provider_message_id", None),
+            status=l.status,
+            attempts=l.attempts,
+            error_message=l.error_message,
+            sent_at=l.sent_at,
+            delivered_at=getattr(l, "delivered_at", None),
+            last_webhook_event_type=getattr(l, "last_webhook_event_type", None),
+            last_webhook_at=getattr(l, "last_webhook_at", None),
+            created_at=l.created_at,
+            updated_at=l.updated_at,
+        )
+        for l in logs
+    ]
+
+
+@router.get("/emails/{log_id}", response_model=EmailLogItem)
+def get_email_log_detail(
+    log_id: int,
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    l = (
+        db.query(EmailLog)
+        .options(joinedload(EmailLog.team))
+        .filter(EmailLog.id == log_id)
+        .first()
+    )
+    if l is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Email log not found."
+        )
+    return EmailLogItem(
+        id=l.id,
+        team_id=l.team_id,
+        team_number=l.team.team_number if l.team else None,
+        team_member_id=l.team_member_id,
+        recipient_name=l.recipient_name,
+        recipient_email=l.recipient_email,
+        subject=l.subject,
+        primary_provider=getattr(l, "primary_provider", "RESEND") or "RESEND",
+        fallback_provider=getattr(l, "fallback_provider", None),
+        provider_used=getattr(l, "provider_used", None),
+        provider_message_id=getattr(l, "provider_message_id", None),
+        status=l.status,
+        attempts=l.attempts,
+        error_message=l.error_message,
+        sent_at=l.sent_at,
+        delivered_at=getattr(l, "delivered_at", None),
+        last_webhook_event_type=getattr(l, "last_webhook_event_type", None),
+        last_webhook_at=getattr(l, "last_webhook_at", None),
+        created_at=l.created_at,
+        updated_at=l.updated_at,
+    )
+
+
+@router.post(
+    "/emails/{log_id}/resend",
+    response_model=EmailLogItem,
+    dependencies=[Depends(rate_limit("admin_email_send", 20, 60))],
+)
+def resend_single_email(
+    log_id: int,
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    try:
+        l = resend_single_email_log(db, log_id)
+        cache_delete(ADMIN_STATS_CACHE_KEY)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
+    except RuntimeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=str(exc)
+        ) from exc
+    except SQLAlchemyError as exc:
+        logging.getLogger(__name__).exception(
+            "Database error in POST /api/admin/emails/%s/resend", log_id
+        )
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Unable to update email delivery log due to a database constraint or transaction error.",
+        ) from exc
+    return EmailLogItem(
+        id=l.id,
+        team_id=l.team_id,
+        team_number=l.team.team_number if l.team else None,
+        team_member_id=l.team_member_id,
+        recipient_name=l.recipient_name,
+        recipient_email=l.recipient_email,
+        subject=l.subject,
+        primary_provider=getattr(l, "primary_provider", "RESEND") or "RESEND",
+        fallback_provider=getattr(l, "fallback_provider", None),
+        provider_used=getattr(l, "provider_used", None),
+        provider_message_id=getattr(l, "provider_message_id", None),
+        status=l.status,
+        attempts=l.attempts,
+        error_message=l.error_message,
+        sent_at=l.sent_at,
+        delivered_at=getattr(l, "delivered_at", None),
+        last_webhook_event_type=getattr(l, "last_webhook_event_type", None),
+        last_webhook_at=getattr(l, "last_webhook_at", None),
+        created_at=l.created_at,
+        updated_at=l.updated_at,
     )
 
 
@@ -671,12 +964,39 @@ def retry_team_emails(
     dependencies=[Depends(rate_limit("admin_email_send", 5, 60))],
 )
 def send_all_team_emails_bulk(
+    limit_teams: int | None = Query(default=None, ge=1, le=500),
     _admin: Admin = Depends(get_current_admin),
     db: Session = Depends(get_db),
 ):
-    result = send_all_registered_team_emails(db)
-    cache_delete(ADMIN_STATS_CACHE_KEY)
-    return BulkEmailRetryResponse(**result)
+    try:
+        result = send_all_registered_team_emails(db, limit_teams=limit_teams)
+        cache_delete(ADMIN_STATS_CACHE_KEY)
+        return BulkEmailRetryResponse(**result)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc
+    except SQLAlchemyError as exc:
+        logging.getLogger(__name__).exception(
+            "Database error in POST /api/admin/emails/send-all (limit_teams=%s)",
+            limit_teams,
+        )
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Bulk email delivery failed due to a database error.",
+        ) from exc
+    except Exception as exc:
+        logging.getLogger(__name__).exception(
+            "Unexpected error in POST /api/admin/emails/send-all (limit_teams=%s)",
+            limit_teams,
+        )
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Bulk email delivery failed: {str(exc)[:200]}",
+        ) from exc
 
 
 @router.post(
@@ -694,17 +1014,49 @@ def retry_failed_emails_bulk(
 
 
 @router.post(
-    "/smtp/test",
-    response_model=SmtpTestResponse,
-    dependencies=[Depends(rate_limit("admin_smtp_test", 10, 60))],
+    "/emails/verify",
+    response_model=ResendVerifyResponse,
+    dependencies=[Depends(rate_limit("admin_email_config", 15, 60))],
 )
-async def admin_test_smtp(
-    payload: SmtpTestRequest | None = Body(default=None),
+def admin_verify_resend(
     _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
 ):
-    recipient = str(payload.recipient_email) if payload and payload.recipient_email else None
-    result = await async_test_smtp_connection(recipient_email=recipient)
-    return SmtpTestResponse(**result)
+    return ResendVerifyResponse(**verify_resend_configuration(db))
+
+
+@router.post(
+    "/emails/test",
+    response_model=ResendTestResponse,
+    dependencies=[Depends(rate_limit("admin_email_test", 10, 60))],
+)
+def admin_test_resend_email(
+    payload: ResendTestRequest | None = Body(default=None),
+    _admin: Admin = Depends(get_current_admin),
+    db: Session = Depends(get_db),
+):
+    recipient = (
+        str(payload.recipient_email) if payload and payload.recipient_email else None
+    )
+    result = send_resend_test_email(db, recipient_email=recipient)
+    if not result.get("ok"):
+        msg = result.get("message") or "Test email delivery failed."
+        lower = msg.lower()
+        if "http 401" in lower or "invalid api key" in lower:
+            code = status.HTTP_401_UNAUTHORIZED
+        elif "http 403" in lower or "domain not verified" in lower:
+            code = status.HTTP_403_FORBIDDEN
+        elif (
+            "not configured" in lower
+            or "valid" in lower
+            or "placeholder" in lower
+            or "gmail.com" in lower
+        ):
+            code = status.HTTP_400_BAD_REQUEST
+        else:
+            code = status.HTTP_502_BAD_GATEWAY
+        raise HTTPException(status_code=code, detail=msg)
+    return ResendTestResponse(**result)
 
 
 @router.get(

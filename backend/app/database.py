@@ -1,7 +1,8 @@
 from collections.abc import Generator
+import logging
 import time
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import get_settings
@@ -62,6 +63,82 @@ class Base(DeclarativeBase):
 def import_all_models() -> None:
     """Ensure all SQLAlchemy models are registered on Base.metadata."""
     import app.models  # noqa: F401
+
+
+def ensure_email_schema(target_engine=None) -> None:
+    """Idempotently create email tables if missing and add any missing Resend/email columns."""
+    eng = target_engine or engine
+    import_all_models()
+    from app.models import EmailLog, SystemEmailSetting
+
+    try:
+        with eng.begin() as conn:
+            Base.metadata.create_all(
+                bind=conn,
+                tables=[EmailLog.__table__, SystemEmailSetting.__table__],
+                checkfirst=True,
+            )
+            insp = inspect(conn)
+            tables = set(insp.get_table_names())
+            if "email_logs" in tables:
+                existing_email_cols = {c["name"] for c in insp.get_columns("email_logs")}
+                email_col_ddls = {
+                    "primary_provider": "VARCHAR(20) NOT NULL DEFAULT 'RESEND'",
+                    "fallback_provider": "VARCHAR(20)",
+                    "provider_used": "VARCHAR(20)",
+                    "provider_message_id": "VARCHAR(120)",
+                    "delivered_at": "TIMESTAMP WITH TIME ZONE" if eng.dialect.name == "postgresql" else "DATETIME",
+                    "last_webhook_event_id": "VARCHAR(120)",
+                    "last_webhook_event_type": "VARCHAR(50)",
+                    "last_webhook_at": "TIMESTAMP WITH TIME ZONE" if eng.dialect.name == "postgresql" else "DATETIME",
+                }
+                for col_name, ddl in email_col_ddls.items():
+                    if col_name not in existing_email_cols:
+                        conn.execute(text(f"ALTER TABLE email_logs ADD COLUMN {col_name} {ddl}"))
+
+                if eng.dialect.name == "postgresql":
+                    ck_def = conn.execute(
+                        text(
+                            "SELECT pg_get_constraintdef(c.oid) "
+                            "FROM pg_constraint c "
+                            "JOIN pg_class t ON c.conrelid = t.oid "
+                            "WHERE t.relname = 'email_logs' AND c.conname = 'ck_email_logs_status'"
+                        )
+                    ).scalar()
+                    if ck_def is None or any(
+                        s not in ck_def for s in ("SENDING", "ACCEPTED", "DELIVERED")
+                    ):
+                        if ck_def is not None:
+                            conn.execute(
+                                text(
+                                    "ALTER TABLE email_logs DROP CONSTRAINT ck_email_logs_status"
+                                )
+                            )
+                        conn.execute(
+                            text(
+                                "ALTER TABLE email_logs ADD CONSTRAINT ck_email_logs_status "
+                                "CHECK (status IN ('PENDING', 'SENDING', 'ACCEPTED', 'DELIVERED', 'SENT', 'FAILED'))"
+                            )
+                        )
+
+            if "system_settings" in tables:
+                existing_settings_cols = {
+                    c["name"] for c in insp.get_columns("system_settings")
+                }
+                settings_col_ddls = {
+                    "sender_email": "VARCHAR(255)",
+                    "sender_name": "VARCHAR(255)",
+                    "reply_to_email": "VARCHAR(255)",
+                    "resend_api_key_encrypted": "TEXT",
+                    "config_status": "VARCHAR(30) NOT NULL DEFAULT 'UNCONFIGURED'",
+                }
+                for col_name, ddl in settings_col_ddls.items():
+                    if col_name not in existing_settings_cols:
+                        conn.execute(
+                            text(f"ALTER TABLE system_settings ADD COLUMN {col_name} {ddl}")
+                        )
+    except Exception:
+        logging.getLogger(__name__).exception("ensure_email_schema check failed")
 
 
 _SCHEMA_CHECK_TTL_SECONDS = 30.0

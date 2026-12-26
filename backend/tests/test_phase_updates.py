@@ -1380,6 +1380,82 @@ def test_phase8_rate_limit_caching_and_concurrent_registration(isolated_env, mon
     wal_engine.dispose()
 
 
+def test_any_gender_team_composition_allowed(isolated_env):
+    client, SessionLocal = isolated_env
+
+    # Seed an extra Female student so we have 2 Female and 3 Male unregistered students
+    with SessionLocal() as db:
+        db.add(
+            Student(
+                registration_number="24091A0506",
+                name="Female Six",
+                date_of_birth=date(2006, 4, 11),
+                password_hash=hash_secret("11-04-2006"),
+                gender="Female",
+                section="A3",
+                group_name="A",
+            )
+        )
+        db.commit()
+
+    # 1. All-Male team (24091A0501 Male + 24091A0504 Male) succeeds
+    male_token = _student_login(client, "24091A0501", "15-08-2006")
+    res_male = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {male_token}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "terms_version": TERMS_VERSION,
+            "confirmation_text": build_terms_confirmation_text(2),
+            "members": [
+                _member_payload("24091A0501", "Leader One", "Male", "A1", "m1@college.edu", "9800000001", "m1gh"),
+                _member_payload("24091A0504", "Member Four", "Male", "A5", "m2@college.edu", "9800000002", "m2gh"),
+            ],
+        },
+    )
+    assert res_male.status_code == 201, res_male.text
+    assert all(m["gender"] == "Male" for m in res_male.json()["members"])
+
+    # 2. All-Female team (24091A0502 Female + 24091A0506 Female) succeeds
+    female_token = _student_login(client, "24091A0502", "22-03-2006")
+    res_female = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {female_token}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "terms_version": TERMS_VERSION,
+            "confirmation_text": build_terms_confirmation_text(2),
+            "members": [
+                _member_payload("24091A0502", "Member Two", "Female", "A2", "f1@college.edu", "9800000003", "f1gh"),
+                _member_payload("24091A0506", "Female Six", "Female", "A3", "f2@college.edu", "9800000004", "f2gh"),
+            ],
+        },
+    )
+    assert res_female.status_code == 201, res_female.text
+    assert all(m["gender"] == "Female" for m in res_female.json()["members"])
+
+    # 3. Duplicate registration number (trying to reuse 24091A0504) is still rejected
+    leader3_token = _student_login(client, "24091A0503", "10-05-2006")
+    res_dup = client.post(
+        "/api/teams/submit",
+        headers={"Authorization": f"Bearer {leader3_token}"},
+        json={
+            "team_size": 2,
+            "terms_accepted": True,
+            "terms_version": TERMS_VERSION,
+            "confirmation_text": build_terms_confirmation_text(2),
+            "members": [
+                _member_payload("24091A0503", "Leader Two", "Female", "A4", "f3@college.edu", "9800000005", "f3gh"),
+                _member_payload("24091A0504", "Member Four", "Male", "A5", "mdup@college.edu", "9800000006", "mdupgh"),
+            ],
+        },
+    )
+    assert res_dup.status_code == 409, res_dup.text
+
+
+
 
 
 

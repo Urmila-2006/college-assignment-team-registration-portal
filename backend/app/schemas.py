@@ -9,6 +9,7 @@ from app.services.validation import (
     DOB_REGEX,
     DUPLICATE_EMAIL_MESSAGE,
     DUPLICATE_MOBILE_MESSAGE,
+    EMAIL_REGEX,
     GITHUB_REGEX,
     LINKEDIN_REGEX,
     MOBILE_REGEX,
@@ -300,12 +301,6 @@ class TeamSubmitRequest(BaseModel):
             raise ValueError(
                 "Duplicate LinkedIn profile URLs are not allowed within a team."
             )
-        if all(m.gender is not None for m in self.members):
-            genders = {m.gender for m in self.members}
-            if "Male" not in genders or "Female" not in genders:
-                raise ValueError(
-                    "Every team must include at least one Male and at least one Female member."
-                )
         return self
 
 
@@ -342,16 +337,26 @@ class EmailLogItem(BaseModel):
     recipient_name: str
     recipient_email: str
     subject: str
+    primary_provider: str = "RESEND"
+    fallback_provider: str | None = None
+    provider_used: str | None = None
+    provider_message_id: str | None = None
     status: str
     attempts: int
     error_message: str | None = None
     sent_at: datetime | None = None
+    delivered_at: datetime | None = None
+    last_webhook_event_type: str | None = None
+    last_webhook_at: datetime | None = None
+    created_at: datetime | None = None
     updated_at: datetime
 
 
 class EmailDeliverySummary(BaseModel):
     total_recipients: int
     sent_count: int
+    accepted_count: int = 0
+    delivered_count: int = 0
     failed_count: int
     pending_count: int
 
@@ -378,31 +383,120 @@ class BulkEmailRetryResponse(BaseModel):
 
 class AdminEmailOverviewResponse(BaseModel):
     total_emails: int
+    eligible_students_count: int = 0
     sent_count: int
+    accepted_count: int = 0
+    delivered_count: int = 0
+    bounced_count: int = 0
     failed_count: int
     pending_count: int
+    total: int = 0
+    page: int = 1
+    page_size: int = 25
+    total_pages: int = 1
+    resend_status: str = "UNCONFIGURED"
+    has_resend_api_key: bool = False
+    has_webhook_secret: bool = False
+    sender_email: str | None = None
+    sender_domain: str | None = None
+    reply_to_email: str | None = None
+    domain_verification_warning: str | None = None
+    primary_provider: str = "RESEND"
+    last_successful_at: datetime | None = None
     logs: list[EmailLogItem]
 
 
-class SmtpTestRequest(BaseModel):
+class EmailConfigStatusResponse(BaseModel):
+    sender_email: str | None = None
+    sender_name: str = "Assignment Team Registration Portal"
+    sender_domain: str | None = None
+    reply_to_email: str | None = None
+    has_resend_api_key: bool = False
+    has_webhook_secret: bool = False
+    primary_provider: Literal["RESEND"] = "RESEND"
+    resend_status: str = "UNCONFIGURED"
+    config_status: str = "UNCONFIGURED"
+    domain_verification_warning: str | None = None
+    source: str = "environment"
+    updated_at: datetime | None = None
+
+
+class EmailConfigUpdateRequest(BaseModel):
+    sender_email: str | None = Field(default=None, max_length=255)
+    sender_name: str | None = Field(default=None, max_length=255)
+    reply_to_email: str | None = Field(default=None, max_length=255)
+    resend_api_key: str | None = Field(default=None, max_length=500)
+
+    @field_validator("resend_api_key")
+    @classmethod
+    def validate_resend_key(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        cleaned = v.strip()
+        if not cleaned.startswith("re_"):
+            raise ValueError("Resend API key must start with 're_'.")
+        return cleaned
+
+    @field_validator("sender_email")
+    @classmethod
+    def validate_sender_email(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        cleaned = v.strip().lower()
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Enter a valid sender email address.")
+        domain = cleaned.rsplit("@", 1)[1].lower()
+        if domain in {"gmail.com", "googlemail.com"}:
+            raise ValueError(
+                "Gmail addresses (@gmail.com) cannot be used as the Resend sender address. "
+                "Use an address on your verified Resend domain, and put your Gmail address in Reply-To."
+            )
+        return cleaned
+
+    @field_validator("reply_to_email")
+    @classmethod
+    def validate_reply_to_email(cls, v: str | None) -> str | None:
+        if v is None or not v.strip():
+            return None
+        cleaned = v.strip().lower()
+        if not EMAIL_REGEX.match(cleaned):
+            raise ValueError("Enter a valid Reply-To email address.")
+        return cleaned
+
+
+class ResendTestRequest(BaseModel):
     recipient_email: EmailStr | None = None
 
 
-class SmtpTestResponse(BaseModel):
+class ResendTestResponse(BaseModel):
     ok: bool
     message: str
-    host: str | None = None
-    port: int | None = None
-    use_tls: bool | None = None
-    use_ssl: bool | None = None
     test_email_sent: bool = False
     recipient_email: str | None = None
+    provider_message_id: str | None = None
+
+
+class ResendVerifyResponse(BaseModel):
+    ok: bool
+    message: str
+    resend_configured: bool = False
+    has_resend_api_key: bool = False
+    has_webhook_secret: bool = False
+    sender_email: str | None = None
+    reply_to_email: str | None = None
 
 
 class TeamClearResponse(BaseModel):
     cleared_team_number: str
     group_name: str
     released_students: list[str]
+    message: str
+
+
+class ClearAllTeamsResponse(BaseModel):
+    cleared_teams_count: int
+    cleared_allocations_count: int
+    released_students_count: int
     message: str
 
 

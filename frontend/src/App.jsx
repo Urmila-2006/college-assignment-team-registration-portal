@@ -28,6 +28,7 @@ const AdminReportsPage = lazy(() => import('./pages/admin/AdminReportsPage'))
 const AdminServerPage = lazy(() => import('./pages/admin/AdminServerPage'))
 const AdminFacultyPage = lazy(() => import('./pages/admin/AdminFacultyPage'))
 const AdminFacultyDetailsPage = lazy(() => import('./pages/admin/AdminFacultyDetailsPage'))
+const AdminEmailNotificationsPage = lazy(() => import('./pages/admin/AdminEmailNotificationsPage'))
 
 function RouteLoadingFallback() {
   return (
@@ -139,6 +140,7 @@ export default function App() {
               <Route path="/admin/server" element={<AdminServerPage />} />
               <Route path="/admin/faculty" element={<AdminFacultyPage />} />
               <Route path="/admin/faculty/:facultyId" element={<AdminFacultyDetailsPage />} />
+              <Route path="/admin/emails" element={<AdminEmailNotificationsPage />} />
             </Route>
 
             <Route path="*" element={<Navigate to="/login" replace />} />

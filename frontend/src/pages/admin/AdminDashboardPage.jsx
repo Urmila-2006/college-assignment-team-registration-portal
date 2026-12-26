@@ -33,8 +33,8 @@ export default function AdminDashboardPage() {
   const [confirmSendAllOpen, setConfirmSendAllOpen] = useState(false)
   const [retryFeedback, setRetryFeedback] = useState('')
   const [testEmailAddress, setTestEmailAddress] = useState('')
-  const [testingSmtp, setTestingSmtp] = useState(false)
-  const [smtpFeedback, setSmtpFeedback] = useState(null)
+  const [testingEmail, setTestingEmail] = useState(false)
+  const [emailTestFeedback, setEmailTestFeedback] = useState(null)
   const [serverStatus, setServerStatus] = useState(null)
   const [serverActionKey, setServerActionKey] = useState('')
   const [serverFeedback, setServerFeedback] = useState(null)
@@ -155,25 +155,25 @@ export default function AdminDashboardPage() {
     }
   }
 
-  const handleTestSmtp = async (e) => {
+  const handleTestResendEmail = async (e) => {
     if (e) e.preventDefault()
     const trimmed = normalizeEmail(testEmailAddress)
     if (testEmailAddress.trim() && !EMAIL_REGEX.test(trimmed)) {
-      setSmtpFeedback({
+      setEmailTestFeedback({
         ok: false,
         message: 'Enter a valid recipient email address (e.g., name@domain.com).',
       })
       return
     }
-    setTestingSmtp(true)
-    setSmtpFeedback(null)
+    setTestingEmail(true)
+    setEmailTestFeedback(null)
     try {
-      const res = await api.testAdminSmtp(trimmed || null)
-      setSmtpFeedback({ ok: res.ok, message: res.message })
+      const res = await api.testAdminResendEmail(trimmed || null)
+      setEmailTestFeedback({ ok: res.ok, message: res.message })
     } catch (err) {
-      setSmtpFeedback({ ok: false, message: err.message || 'SMTP test failed.' })
+      setEmailTestFeedback({ ok: false, message: err.message || 'Resend test email failed.' })
     } finally {
-      setTestingSmtp(false)
+      setTestingEmail(false)
     }
   }
 
@@ -433,7 +433,7 @@ export default function AdminDashboardPage() {
         )
       })()}
 
-      {/* Confirmation Email Delivery & Gmail SMTP Test */}
+      {/* Confirmation Email Delivery & Resend Test */}
       <div className="portal-card p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
@@ -442,10 +442,10 @@ export default function AdminDashboardPage() {
             </div>
             <div>
               <h2 className="text-base font-bold text-[#010D47]">
-                Confirmation Email Delivery (Gmail SMTP)
+                Confirmation Email Delivery (Resend HTTPS API)
               </h2>
               <p className="text-xs text-slate-500">
-                Admin-triggered individual emails per recipient (no CC/BCC) via configured Gmail SMTP. Already-sent recipients are skipped automatically.
+                Admin-triggered individual emails per recipient (no CC/BCC) via Resend HTTPS API. Already-sent recipients are skipped automatically.
               </p>
             </div>
           </div>
@@ -495,33 +495,29 @@ export default function AdminDashboardPage() {
         </div>
 
         <form
-          onSubmit={handleTestSmtp}
+          onSubmit={handleTestResendEmail}
           className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 rounded-xl border border-slate-200 bg-[#F5F7FC] p-3.5"
         >
           <input
             type="email"
             value={testEmailAddress}
             onChange={(e) => setTestEmailAddress(e.target.value)}
-            placeholder="Optional: enter test recipient email to verify delivery..."
+            placeholder="Enter test recipient email to verify Resend delivery..."
             className="flex-1 rounded-xl border border-slate-300 bg-white px-3.5 py-2 text-xs sm:text-sm text-[#010D47] focus:border-[#010D47] focus:outline-none"
           />
           <button
             type="submit"
-            disabled={testingSmtp}
+            disabled={testingEmail}
             className="btn-secondary py-2 px-4 text-xs sm:text-sm shrink-0"
           >
             <Send className="h-3.5 w-3.5 text-[#00FFFF]" />
-            {testingSmtp
-              ? 'Testing SMTP...'
-              : testEmailAddress.trim()
-              ? 'Send Test Email'
-              : 'Test SMTP Connection'}
+            {testingEmail ? 'Sending Test...' : 'Send Test Email'}
           </button>
         </form>
 
-        {smtpFeedback && (
-          <AlertBanner type={smtpFeedback.ok ? 'success' : 'error'}>
-            {smtpFeedback.message}
+        {emailTestFeedback && (
+          <AlertBanner type={emailTestFeedback.ok ? 'success' : 'error'}>
+            {emailTestFeedback.message}
           </AlertBanner>
         )}
 
@@ -710,7 +706,7 @@ export default function AdminDashboardPage() {
       <ConfirmDialog
         open={confirmSendAllOpen}
         title="Send Confirmation Emails to All Registered Teams?"
-        message={`This will send separate confirmation emails ("Assignment Team Members") via Gmail SMTP to every pending or failed team member across all ${stats.total_teams} registered team(s). Already-sent recipients will be skipped automatically.`}
+        message={`This will send separate confirmation emails ("Assignment Team Members") via Resend HTTPS API to every pending or failed team member across all ${stats.total_teams} registered team(s). Already-sent recipients will be skipped automatically.`}
         confirmText={sendingAllEmails ? 'Sending...' : 'Yes, Send Confirmation Emails'}
         onConfirm={handleSendAllTeams}
         onCancel={() => {

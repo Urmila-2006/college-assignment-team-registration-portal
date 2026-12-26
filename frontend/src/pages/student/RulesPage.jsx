@@ -12,29 +12,24 @@ const COLUMN_ONE_RULES = [
   },
   {
     num: 2,
-    title: 'Gender Composition',
-    text: 'Every team must include at least one Male and one Female student.',
+    title: 'Team Leader',
+    text: 'Only one student per team can submit the registration and will be considered the Team Leader.',
   },
   {
     num: 3,
-    title: 'Team Leader',
-    text: 'Only one student per team can submit the registration and will be considered the Team Leader.',
+    title: 'Group Flexibility',
+    text: 'Students can form teams with any III CSE students across sections A1 to A6.',
   },
 ]
 
 const COLUMN_TWO_RULES = [
   {
     num: 4,
-    title: 'Group Flexibility',
-    text: 'Students can form teams with any III CSE students across sections A1 to A6.',
-  },
-  {
-    num: 5,
     title: 'No Duplicate Registrations',
     text: 'Each student can register in only one team.',
   },
   {
-    num: 6,
+    num: 5,
     title: 'No Changes After Registration',
     text: 'Team members and team composition cannot be changed after registration.',
   },
@@ -47,7 +42,7 @@ const EXPECTED_OUTCOMES = [
   },
   {
     title: 'Team of 3 Members',
-    text: 'Design, develop, deploy an application, and work towards obtaining a patent.',
+    text: 'Design, develop, and deploy an industry-ready project.',
   },
   {
     title: 'Team of 4 Members',

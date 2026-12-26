@@ -279,7 +279,7 @@ class EmailLog(Base):
             "team_id", "recipient_email", name="uq_email_logs_team_recipient"
         ),
         CheckConstraint(
-            "status IN ('PENDING', 'SENT', 'FAILED')",
+            "status IN ('PENDING', 'SENDING', 'ACCEPTED', 'DELIVERED', 'SENT', 'FAILED')",
             name="ck_email_logs_status",
         ),
         Index("ix_email_logs_status_updated_at", "status", "updated_at"),
@@ -301,6 +301,16 @@ class EmailLog(Base):
     subject: Mapped[str] = mapped_column(
         String(255), nullable=False, default="Assignment Team Members"
     )
+    primary_provider: Mapped[str] = mapped_column(
+        String(20), nullable=False, default="SMTP", server_default=text("'SMTP'")
+    )
+    fallback_provider: Mapped[str | None] = mapped_column(
+        String(20), nullable=True, default="RESEND", server_default=text("'RESEND'")
+    )
+    provider_used: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    provider_message_id: Mapped[str | None] = mapped_column(
+        String(120), nullable=True, index=True
+    )
     status: Mapped[str] = mapped_column(
         String(20), nullable=False, default="PENDING", index=True
     )
@@ -309,6 +319,18 @@ class EmailLog(Base):
     )
     error_message: Mapped[str | None] = mapped_column(Text, nullable=True)
     sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    delivered_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_webhook_event_id: Mapped[str | None] = mapped_column(
+        String(120), nullable=True, index=True
+    )
+    last_webhook_event_type: Mapped[str | None] = mapped_column(
+        String(50), nullable=True
+    )
+    last_webhook_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
     created_at: Mapped[datetime] = mapped_column(
@@ -379,6 +401,31 @@ class ServerControlAuditLog(Base):
     details: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False, index=True
+    )
+
+
+class SystemEmailSetting(Base):
+    __tablename__ = "system_settings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    sender_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    sender_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    reply_to_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resend_api_key_encrypted: Mapped[str | None] = mapped_column(Text, nullable=True)
+    config_status: Mapped[str] = mapped_column(
+        String(30),
+        nullable=False,
+        default="UNCONFIGURED",
+        server_default=text("'UNCONFIGURED'"),
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        server_default=func.now(),
+        onupdate=func.now(),
+        nullable=False,
     )
 
 

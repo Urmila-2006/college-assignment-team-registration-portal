@@ -7,6 +7,7 @@ import {
   GraduationCap,
   LayoutDashboard,
   LogOut,
+  Mail,
   Menu,
   Server,
   ShieldCheck,
@@ -48,6 +49,12 @@ const ADMIN_NAV_ITEMS = [
     label: 'Faculty Management',
     icon: GraduationCap,
     end: false,
+  },
+  {
+    to: '/admin/emails',
+    label: 'Email Notifications',
+    icon: Mail,
+    end: true,
   },
   {
     to: '/admin/reports',

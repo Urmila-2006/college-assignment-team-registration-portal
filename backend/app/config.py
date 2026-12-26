@@ -87,16 +87,19 @@ class Settings(BaseSettings):
     RATE_LIMIT_ADMIN_REPORTS_PER_MIN: int = 5
     RATE_LIMIT_ADMIN_SERVER_PER_MIN: int = 10
 
-    # College SMTP Configuration (read from environment variables; never hardcode credentials)
-    SMTP_HOST: str = ""
-    SMTP_PORT: int = 587
-    SMTP_USERNAME: str = ""
-    SMTP_PASSWORD: str = ""
-    SMTP_FROM_EMAIL: str = ""
-    SMTP_FROM_NAME: str = "Assignment Team Registration Portal"
-    SMTP_USE_TLS: bool = True
-    SMTP_USE_SSL: bool = False
-    SMTP_TIMEOUT_SECONDS: int = 15
+    # Resend HTTPS API Email Configuration (read from environment variables; never hardcode credentials)
+    RESEND_API_KEY: str = ""
+    RESEND_FROM_EMAIL: str = ""
+    RESEND_FROM: str = ""
+    RESEND_FROM_NAME: str = "Assignment Team Registration Portal"
+    RESEND_REPLY_TO: str = ""
+    RESEND_WEBHOOK_SECRET: str = ""
+    RESEND_TIMEOUT_SECONDS: int = 15
+    EMAIL_TIMEOUT_SECONDS: int = 15
+    EMAIL_MAX_RETRIES: int = 3
+    EMAIL_AUTO_SEND_ENABLED: bool = True
+    EMAIL_FROM: str = ""
+    EMAIL_ENCRYPTION_KEY: str = ""
 
     # Railway Server Management (keep credentials strictly in backend env vars)
     RAILWAY_API_TOKEN: str = ""

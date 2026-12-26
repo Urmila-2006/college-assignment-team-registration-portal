@@ -395,13 +395,6 @@ def submit_team(
                     validate_cgpa_value(member.cgpa) if member.cgpa is not None else None
                 )
 
-        db_genders = {students_by_reg[r].gender for r in reg_numbers}
-        if "Male" not in db_genders or "Female" not in db_genders:
-            raise HTTPException(
-                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-                detail="Every team must include at least one Male and at least one Female member.",
-            )
-
         student_ids = [students_by_reg[r].id for r in reg_numbers]
         existing_memberships = (
             db.execute(
@@ -564,7 +557,7 @@ def submit_team(
         )
 
         db.commit()
-        cache_delete("admin:stats:v1")
+        cache_delete("admin:stats:v1", "faculty:dashboard:v1")
     except HTTPException:
         db.rollback()
         raise
@@ -757,7 +750,7 @@ def clear_team_registration(
             )
         )
         db.commit()
-        cache_delete("admin:stats:v1")
+        cache_delete("admin:stats:v1", "faculty:dashboard:v1")
     except HTTPException:
         db.rollback()
         raise
@@ -776,5 +769,155 @@ def clear_team_registration(
         "message": (
             f"Team {team_number} has been cleared. All {len(released_regs)} student(s) "
             "are now Not Registered and available to form a new team."
+        ),
+    }
+
+
+def clear_all_team_registrations(
+    db: Session,
+    admin: Admin,
+    reason: str | None = None,
+) -> dict:
+    """Transactionally clear all team registrations and faculty allocations while preserving student & faculty records."""
+    try:
+        teams = (
+            db.execute(select(Team).order_by(Team.id.asc()).with_for_update())
+            .scalars()
+            .all()
+        )
+        if not teams:
+            db.rollback()
+            return {
+                "cleared_teams_count": 0,
+                "cleared_allocations_count": 0,
+                "released_students_count": 0,
+                "message": "There are currently no registered teams to clear.",
+            }
+
+        members = (
+            db.execute(
+                select(TeamMember)
+                .order_by(TeamMember.team_id.asc(), TeamMember.member_order.asc())
+                .with_for_update()
+            )
+            .scalars()
+            .all()
+        )
+        members_by_team: dict[int, list[TeamMember]] = {}
+        for m in members:
+            members_by_team.setdefault(m.team_id, []).append(m)
+
+        # Lock unified 24CSE batch counter
+        counter = (
+            db.execute(
+                select(TeamCounter)
+                .where(TeamCounter.group_name == TEAM_BATCH_COUNTER_KEY)
+                .with_for_update()
+            )
+            .scalars()
+            .first()
+        )
+
+        # Reset synced contact fields on cleared students while keeping student master records intact
+        released_ids = [m.student_id for m in members]
+        if released_ids:
+            released_students = (
+                db.execute(
+                    select(Student).where(Student.id.in_(released_ids)).with_for_update()
+                )
+                .scalars()
+                .all()
+            )
+            members_by_student_id = {m.student_id: m for m in members}
+            for st in released_students:
+                tm = members_by_student_id.get(st.id)
+                if tm is not None:
+                    if st.email and normalize_email(st.email) == normalize_email(tm.email):
+                        st.email = None
+                    if (
+                        st.mobile_number
+                        and normalize_mobile(st.mobile_number)
+                        == normalize_mobile(tm.mobile_number)
+                    ):
+                        st.mobile_number = None
+
+        # Record allocation history and audit logs before deleting rows
+        allocations = (
+            db.execute(select(FacultyTeamAllocation).with_for_update())
+            .scalars()
+            .all()
+        )
+        team_number_by_id = {t.id: t.team_number for t in teams}
+        for alloc in allocations:
+            t_num = team_number_by_id.get(alloc.team_id, str(alloc.team_id))
+            db.add(
+                AllocationHistory(
+                    team_id=None,
+                    team_number=t_num,
+                    previous_faculty_id=alloc.faculty_id,
+                    new_faculty_id=None,
+                    action="UNALLOCATE",
+                    reason=(reason or "").strip()
+                    or f"All teams cleared by admin ({admin.username}).",
+                    changed_by=admin.username,
+                )
+            )
+
+        for t in teams:
+            t_members = members_by_team.get(t.id, [])
+            snapshot = json.dumps(
+                [
+                    {
+                        "registration_number": m.registration_number,
+                        "student_name": m.student_name,
+                        "section": m.section,
+                        "is_leader": m.is_leader,
+                    }
+                    for m in t_members
+                ]
+            )
+            db.add(
+                TeamClearAuditLog(
+                    admin_id=admin.id,
+                    admin_username=admin.username,
+                    previous_team_number=t.team_number,
+                    group_name=t.group_name,
+                    team_size=t.team_size,
+                    members_snapshot=snapshot,
+                    reason=(reason or "").strip() or "Clear All Teams",
+                )
+            )
+
+        # Delete child rows in explicit FK dependency order without deleting students or faculties
+        db.execute(delete(FacultyTeamAllocation))
+        db.execute(delete(EmailLog))
+        db.execute(delete(TermsAcceptance))
+        db.execute(delete(TeamMember))
+        db.execute(delete(Team))
+        db.flush()
+
+        if counter is not None:
+            counter.last_number = 0
+
+        db.commit()
+        cache_delete("admin:stats:v1", "faculty:dashboard:v1")
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception as exc:
+        db.rollback()
+        logger.exception("Failed to clear all team registrations")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail=f"Failed to clear all teams: {type(exc).__name__}",
+        ) from exc
+
+    return {
+        "cleared_teams_count": len(teams),
+        "cleared_allocations_count": len(allocations),
+        "released_students_count": len(released_ids),
+        "message": (
+            f"Successfully cleared {len(teams)} team(s) and released {len(released_ids)} student(s) "
+            "for fresh team registration."
         ),
     }

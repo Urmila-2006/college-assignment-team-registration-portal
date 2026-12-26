@@ -22,6 +22,8 @@ export default function AdminTeamsPage() {
   const [totalCount, setTotalCount] = useState(0)
   const [clearTarget, setClearTarget] = useState(null)
   const [clearing, setClearing] = useState(false)
+  const [confirmClearAllOpen, setConfirmClearAllOpen] = useState(false)
+  const [clearingAll, setClearingAll] = useState(false)
   const [clearNotice, setClearNotice] = useState(location.state?.clearedMessage || '')
 
   useEffect(() => {
@@ -64,7 +66,7 @@ export default function AdminTeamsPage() {
   }, [fetchTeams])
 
   const handleConfirmClearTeam = async () => {
-    if (!clearTarget) return
+    if (!clearTarget || clearing || clearingAll) return
     setClearing(true)
     setError('')
     setClearNotice('')
@@ -81,15 +83,51 @@ export default function AdminTeamsPage() {
     }
   }
 
+  const handleConfirmClearAllTeams = async () => {
+    if (clearingAll || clearing) return
+    setClearingAll(true)
+    setError('')
+    setClearNotice('')
+    try {
+      const res = await api.clearAllAdminTeams()
+      setConfirmClearAllOpen(false)
+      setClearNotice(res.message)
+      setPage(1)
+      await fetchTeams()
+    } catch (err) {
+      setConfirmClearAllOpen(false)
+      setError(err.message || 'Failed to clear all teams.')
+    } finally {
+      setClearingAll(false)
+    }
+  }
+
   return (
     <div className="mx-auto max-w-7xl px-4 py-8 sm:px-6 lg:px-8 space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold text-[#010D47]">
-          Team Management
-        </h1>
-        <p className="text-sm text-slate-500">
-          Filter registered teams by team size (2–4) or section (A1–A6), or search by Team ID, Registration Number, or Name.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold text-[#010D47]">
+            Team Management
+          </h1>
+          <p className="text-sm text-slate-500">
+            Filter registered teams by team size (2–4) or section (A1–A6), or search by Team ID, Registration Number, or Name.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-[#010D47]">
+            Total Teams: <span className="text-[#FF6600]">{totalCount}</span>
+          </div>
+          <button
+            type="button"
+            disabled={loading || totalCount === 0 || clearingAll || clearing}
+            onClick={() => setConfirmClearAllOpen(true)}
+            className="inline-flex items-center gap-2 rounded-xl bg-red-600 px-4 py-2.5 text-xs sm:text-sm font-bold text-white shadow-xs hover:bg-red-700 disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed transition cursor-pointer"
+          >
+            <Trash2 className="h-4 w-4" />
+            {clearingAll ? 'Clearing All Teams...' : 'Clear All Teams'}
+          </button>
+        </div>
       </div>
 
       <div className="portal-card grid grid-cols-1 gap-3 p-4 sm:grid-cols-2 lg:grid-cols-4">
@@ -389,6 +427,20 @@ export default function AdminTeamsPage() {
           if (!clearing) setClearTarget(null)
         }}
         loading={clearing}
+      />
+
+      <ConfirmDialog
+        open={confirmClearAllOpen}
+        title={`Clear All Teams (${totalCount} Team${totalCount === 1 ? '' : 's'})?`}
+        message={`Are you sure you want to clear all teams? This action will remove the existing team allocations (${totalCount} team(s) affected). This operation cannot be reversed automatically.`}
+        confirmLabel="Confirm and Clear All Teams"
+        cancelLabel="Cancel"
+        loadingLabel="Clearing All Teams..."
+        onConfirm={handleConfirmClearAllTeams}
+        onCancel={() => {
+          if (!clearingAll) setConfirmClearAllOpen(false)
+        }}
+        loading={clearingAll}
       />
     </div>
   )

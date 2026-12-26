@@ -19,7 +19,11 @@ from app.schemas import (
     VerifyMemberRequest,
     VerifyMemberResponse,
 )
-from app.services.email_service import ensure_team_email_logs
+from app.services.email_service import (
+    dispatch_faculty_allocation_emails_background,
+    dispatch_team_confirmation_emails_background,
+    ensure_team_email_logs,
+)
 from app.services.faculty_service import (
     get_student_faculty_guide_status,
     select_student_faculty_guide,
@@ -115,10 +119,10 @@ def submit_team_registration(
     client_ip = request.client.host if request.client else None
     team = submit_team(db, student, payload, client_ip=client_ip)
     try:
-        # Prepare PENDING email logs; only authorized admins trigger SMTP sending.
         created_logs = ensure_team_email_logs(db, team)
         if created_logs:
             team.email_logs = created_logs
+        dispatch_team_confirmation_emails_background(team.id)
     except Exception:
         logger.exception("Failed while initializing email logs for team %s", team.id)
     return serialize_team(team)
@@ -192,4 +196,13 @@ def submit_faculty_guide_selection(
     student: Student = Depends(get_current_student),
     db: Session = Depends(get_db),
 ):
-    return select_student_faculty_guide(db, student, payload.faculty_id)
+    res = select_student_faculty_guide(db, student, payload.faculty_id)
+    try:
+        team = get_student_team(db, student.id)
+        if team is not None:
+            dispatch_faculty_allocation_emails_background(
+                team.id, res.selection.faculty_name
+            )
+    except Exception:
+        logger.exception("Failed to enqueue faculty allocation email")
+    return res

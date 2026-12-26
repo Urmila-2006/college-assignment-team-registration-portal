@@ -241,7 +241,15 @@ async function request(path, options = {}) {
           )
         }
       } else if (!message) {
-        message = `Request failed (${res.status}). Please try again.`
+        const defaults = {
+          400: 'Invalid request. Please check your input and try again.',
+          401: 'Authentication required or session expired. Please log in again.',
+          403: 'You do not have permission to perform this action.',
+          404: 'Requested resource was not found.',
+          422: 'Validation failed. Please check the submitted fields.',
+          500: 'Internal server error occurred while processing the request.',
+        }
+        message = defaults[res.status] || `Request failed (${res.status}). Please try again.`
       }
 
       throw new ApiError(message, res.status, data)
@@ -419,29 +427,57 @@ export const api = {
     request(`/api/admin/teams/${teamId}/clear`, {
       method: 'POST',
     }),
-  testAdminSmtp: (recipient_email = null) =>
-    request('/api/admin/smtp/test', {
+  clearAllAdminTeams: () =>
+    request('/api/admin/teams/clear-all', {
+      method: 'POST',
+      timeoutMs: 60000,
+    }),
+  testAdminResendEmail: (recipient_email = null) =>
+    request('/api/admin/emails/test', {
       method: 'POST',
       body: JSON.stringify(recipient_email ? { recipient_email } : {}),
-      timeoutMs: 120000,
+      timeoutMs: 60000,
     }),
-  getAdminEmails: ({ status = '', team_id = '' } = {}) => {
+  verifyAdminResendConfig: () =>
+    request('/api/admin/emails/verify', {
+      method: 'POST',
+    }),
+  getAdminEmailWebhooks: (limit = 50) =>
+    request(`/api/admin/emails/webhooks?limit=${encodeURIComponent(limit)}`),
+  getAdminEmailConfig: () => request('/api/admin/emails/config'),
+  saveAdminEmailConfig: (payload) =>
+    request('/api/admin/emails/config', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getAdminEmails: ({ status = '', team_id = '', search = '', page = 1, page_size = 25 } = {}) => {
     const params = new URLSearchParams()
     if (status) params.set('status', status)
     if (team_id) params.set('team_id', String(team_id))
+    if (search) params.set('search', search)
+    params.set('page', String(page))
+    params.set('page_size', String(page_size))
     const qs = params.toString()
     return request(`/api/admin/emails${qs ? `?${qs}` : ''}`)
   },
+  getAdminEmailDetail: (logId) => request(`/api/admin/emails/${logId}`),
+  resendSingleEmail: (logId) =>
+    request(`/api/admin/emails/${logId}/resend`, {
+      method: 'POST',
+      timeoutMs: 60000,
+    }),
   sendTeamEmails: (teamId) =>
     request(`/api/admin/teams/${teamId}/emails/send`, {
       method: 'POST',
       timeoutMs: 120000,
     }),
-  sendAllTeamEmails: () =>
-    request('/api/admin/emails/send-all', {
+  sendAllTeamEmails: (limitTeams = null) => {
+    const qs = limitTeams ? `?limit_teams=${encodeURIComponent(limitTeams)}` : ''
+    return request(`/api/admin/emails/send-all${qs}`, {
       method: 'POST',
       timeoutMs: 120000,
-    }),
+    })
+  },
   retryTeamEmails: (teamId) =>
     request(`/api/admin/teams/${teamId}/emails/retry`, {
       method: 'POST',

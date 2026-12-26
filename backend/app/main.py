@@ -1,4 +1,5 @@
 from contextlib import asynccontextmanager
+import json
 import logging
 import os
 from pathlib import Path
@@ -7,7 +8,7 @@ import uuid
 
 from anyio import to_thread
 from dotenv import load_dotenv
-from fastapi import Depends, FastAPI, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
@@ -23,13 +24,19 @@ from app.config import get_settings
 from app.database import (
     SessionLocal,
     dispose_engine,
+    engine,
+    ensure_email_schema,
     get_db,
     verify_database_connection,
 )
 from app.routers import admin, auth, faculty, students, teams
 from app.schemas import PortalAvailabilityResponse
 from app.seed import ensure_seed_data
-from app.services.email_service import validate_smtp_config
+from app.services.email_service import (
+    get_effective_email_config,
+    process_resend_webhook_event,
+    verify_resend_webhook_signature,
+)
 from app.services.server_management_service import get_portal_availability
 
 if not logging.getLogger().handlers:
@@ -44,16 +51,15 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    smtp_status = validate_smtp_config(raise_on_error=False)
-    if not smtp_status["configured"]:
-        logger.warning("SMTP configuration incomplete: %s", smtp_status["error"])
+    email_cfg = get_effective_email_config()
+    if not email_cfg["resend_configured"]:
+        logger.warning(
+            "Resend email configuration incomplete (set RESEND_API_KEY and RESEND_FROM_EMAIL)."
+        )
     else:
         logger.info(
-            "Gmail SMTP configuration loaded for %s:%s (STARTTLS=%s, SSL=%s).",
-            smtp_status["host"],
-            smtp_status["port"],
-            smtp_status["use_tls"],
-            smtp_status["use_ssl"],
+            "Resend HTTPS API email configuration loaded for sender %s.",
+            email_cfg["from_email"],
         )
 
     if settings.is_production and settings.JWT_SECRET_KEY.startswith("dev-only-"):
@@ -68,6 +74,7 @@ async def lifespan(_app: FastAPI):
         logger.warning("Database schema incomplete: %s", db_status["message"])
     else:
         logger.info(db_status["message"])
+        ensure_email_schema(engine)
         if settings.AUTO_SEED_ON_STARTUP:
             try:
                 with SessionLocal() as db:
@@ -162,7 +169,7 @@ async def request_context_middleware(request: Request, call_next):
         )
     except Exception as exc:
         elapsed_ms = (time.perf_counter() - start) * 1000
-        logger.error(
+        logger.exception(
             "Unhandled error [%s] %s %s after %.1fms: %s",
             request_id,
             request.method,
@@ -203,7 +210,7 @@ async def request_context_middleware(request: Request, call_next):
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
-    logger.error(
+    logger.exception(
         "Unhandled exception [%s] %s %s: %s",
         request_id,
         request.method,
@@ -258,6 +265,42 @@ def _build_health_response():
 @app.get("/health")
 def root_health_check():
     return _build_health_response()
+
+
+@app.post("/api/webhooks/resend")
+async def resend_delivery_webhook(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    raw_body = await request.body()
+    ok, err_reason = verify_resend_webhook_signature(raw_body, dict(request.headers))
+    if not ok:
+        if err_reason == "Webhook signing secret is not configured.":
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=err_reason,
+            )
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=err_reason or "Invalid webhook signature.",
+        )
+
+    try:
+        payload = json.loads(raw_body.decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Invalid JSON webhook payload.",
+        ) from exc
+
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Webhook payload must be a JSON object.",
+        )
+
+    svix_id = (request.headers.get("svix-id") or "").strip() or None
+    return process_resend_webhook_event(db, payload, svix_id=svix_id)
 
 
 @app.get("/api/health")

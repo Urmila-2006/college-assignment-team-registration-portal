@@ -133,7 +133,7 @@ export default function TeamMembersPage() {
                 Team Member Registration
               </h1>
               <p className="text-xs text-slate-500">
-                Enter valid III CSE registration numbers to auto-fill student details across sections A1–A6, including at least 1 Male &amp; 1 Female member.
+                Enter valid III CSE registration numbers to auto-fill student details across sections A1–A6.
               </p>
             </div>
           </div>

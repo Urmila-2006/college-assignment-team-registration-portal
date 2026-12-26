@@ -1,4 +1,4 @@
-import { BookOpen, CheckCircle2, FileCheck2, Layers, Sparkles } from 'lucide-react'
+import { BookOpen, CheckCircle2, FileCheck2, Layers } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import {
   TERMS_ACCEPTANCE_DECLARATION,
@@ -76,22 +76,6 @@ export default function DynamicTermsSection({
             </p>
           </div>
         </div>
-
-        {terms.product_development && (
-          <div className="border-t border-slate-200 pt-3 flex items-start gap-3">
-            <div className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-white text-[#010D47] border border-slate-200">
-              <Sparkles className="h-4 w-4 text-[#010D47]" />
-            </div>
-            <div className="space-y-1 flex-1">
-              <h4 className="text-xs font-bold uppercase tracking-wide text-[#FF6600]">
-                Additional Product Development Requirement
-              </h4>
-              <p className="text-sm font-medium text-slate-800 leading-relaxed">
-                {terms.product_development}
-              </p>
-            </div>
-          </div>
-        )}
       </div>
 
       {/* 2. Additional Opportunity */}

@@ -23,6 +23,7 @@ from app.schemas import (
     FacultyTeamReassignRequest,
     FacultyUpdateRequest,
 )
+from app.services.email_service import dispatch_faculty_allocation_emails_background
 from app.services.faculty_import_service import import_faculty_from_excel
 from app.services.server_management_service import ensure_faculty_selection_available
 from app.services.faculty_report_service import (
@@ -192,7 +193,12 @@ def admin_assign_team_to_faculty(
     db: Session = Depends(get_db),
 ):
     ensure_faculty_selection_available(db)
-    return assign_team_to_faculty(db, payload, admin)
+    res = assign_team_to_faculty(db, payload, admin)
+    if res.get("team_id") and res.get("faculty_name"):
+        dispatch_faculty_allocation_emails_background(
+            res["team_id"], res["faculty_name"]
+        )
+    return res
 
 
 @router.put(
@@ -206,7 +212,10 @@ def admin_reassign_team(
     db: Session = Depends(get_db),
 ):
     ensure_faculty_selection_available(db)
-    return reassign_team_to_faculty(db, team_id, payload, admin)
+    res = reassign_team_to_faculty(db, team_id, payload, admin)
+    if res.get("faculty_name"):
+        dispatch_faculty_allocation_emails_background(team_id, res["faculty_name"])
+    return res
 
 
 @router.delete(
